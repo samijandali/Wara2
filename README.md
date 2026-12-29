@@ -1,0 +1,61 @@
+# Wara2 · ورق
+
+Scoreboard for Tarneeb and Likha nights. The board goes up on the TV, and your phone is the remote.
+
+- **Tarneeb:** two teams of two, bids 7 to 13. Pick the team and the tricks they took. Add the bid only when they got set.
+- **Likha:** four seats around a table, the Queen of ♠ and 10♦ (with doubling), hearts counted with a "rest" button, lowest score wins.
+- **Phone as the remote:** open the same address on the laptop plugged into the TV and on your phones. Every round shows up on every screen right away.
+- **Made for phones:** installs to the Home Screen and opens full screen. It keeps the screen awake during a game, vibrates on Android, works offline, and catches up when it's back online.
+- **Players remembered:** names from earlier games show up as chips. Tap to seat people, or shuffle teams.
+- **Hall of Shame:** all-time stats per person (sets, kaboots, Queens eaten, who owes the tea), a score chart and a shot clock for slow players.
+
+## Run it locally
+
+Needs Node 20 or newer. There are no npm dependencies.
+
+```bash
+npm start            # http://localhost:8080
+npm test             # server tests
+```
+
+Data goes to `./data`. Open `http://localhost:8080/#tv` in one window and `http://localhost:8080/#remote` in another to see the sync.
+
+## Deploy
+
+See [DEPLOY.md](DEPLOY.md). On the server:
+
+```bash
+./deploy.sh main     # port 3101
+./deploy.sh uat      # port 3100
+```
+
+## Screens
+
+The address picks the layout, and the Screens sheet in the app switches it:
+
+| Address  | Layout |
+|----------|--------|
+| `/`      | Board and entry pad side by side on laptops, the remote on phones |
+| `/#tv`   | Board only, big enough to read across the room |
+| `/#remote` | Entry pad with compact scores and a History tab |
+
+Laptop shortcuts: **U** undo, **C** shot clock, **F** full screen.
+
+## How it's built
+
+```
+server.js            Node http server: static files, JSON API, Server-Sent Events
+public/index.html    App shell
+public/app.js        The whole app (no framework, no build step)
+public/app.css       Styles
+public/sw.js         Service worker for offline use
+public/manifest.webmanifest, public/icons/   Install metadata and icons
+test/                Server tests (node --test)
+```
+
+- `GET /api/state`, `PUT /api/state`: the shared game. The newest revision wins. An older save gets `409` back with the current game.
+- `GET /api/events`: Server-Sent Events. It sends a `state` event on every change and an `archive` event when a game finishes.
+- `GET /api/archive`, `PUT /api/archive/:id`, `DELETE /api/archive/:id`, `DELETE /api/archive`: finished games.
+- `GET /api/health`, `GET /api/config`: open to anyone even when a PIN is set.
+
+Each screen saves to its own storage first and then to the server, so a dropped connection never loses a round.

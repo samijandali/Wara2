@@ -1,0 +1,25 @@
+# Run main branch only. Use in the folder where the main branch is checked out.
+# Builds from current directory and runs as wara2-main on port 3101.
+#
+# Usage (from your main folder):  ./deploy.sh main
+# App: http://localhost:3101 (put Caddy in front for HTTPS, see DEPLOY.md)
+
+services:
+  web:
+    build:
+      context: .
+    image: wara2:main
+    container_name: wara2-main
+    ports:
+      # Only reachable from the server itself; Caddy on the host proxies to it.
+      # Use "3101:8080" instead if you want to hit it directly by IP.
+      - "127.0.0.1:3101:8080"
+    environment:
+      APP_PIN: ${APP_PIN:-}
+      LOG_REQUESTS: ${LOG_REQUESTS:-0}
+    volumes:
+      - wara2-main-data:/data
+    restart: unless-stopped
+
+volumes:
+  wara2-main-data:

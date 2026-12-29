@@ -1,0 +1,48 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<title>Wara2</title>
+<meta name="description" content="Scoreboard for Tarneeb and Likha nights: phone as the remote, the board on the TV.">
+<meta name="theme-color" content="#0c2225">
+<meta name="color-scheme" content="dark">
+<meta name="apple-mobile-web-app-capable" content="yes">
+<meta name="mobile-web-app-capable" content="yes">
+<meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<meta name="apple-mobile-web-app-title" content="Wara2">
+<link rel="manifest" href="/manifest.webmanifest">
+<link rel="icon" href="/icons/icon-192.png" sizes="192x192" type="image/png">
+<link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<link rel="preconnect" href="https://fonts.googleapis.com">
+<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Lalezar&family=Baloo+Bhaijaan+2:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="stylesheet" href="/app.css">
+</head>
+<body>
+<header class="top">
+  <div class="brand">
+    <div class="suits" aria-hidden="true"><span>♠</span><span>♥</span><span>♣</span><span>♦</span></div>
+    <h1>Wara2</h1>
+  </div>
+  <div class="now" id="now"></div>
+  <div class="tools">
+    <button class="sound-hint" id="sound-hint" data-action="noop" hidden>Click once for sound</button>
+    <button class="btn ingame" id="btn-undo" data-action="undo" title="Undo last round (U)">Undo</button>
+    <button class="btn ingame" id="btn-clock" data-action="clock" title="Shot clock (C)">Shot clock</button>
+    <button class="btn ingame desk" id="btn-rules" data-action="settings">Rules & names</button>
+    <button class="btn desk" id="btn-hall" data-action="hall">Hall of Shame</button>
+    <button class="btn ingame desk" id="btn-new" data-action="new">New game</button>
+    <button class="btn desk" id="btn-sound" data-action="sound">Sound on</button>
+    <button class="btn menu-btn" data-action="menu" aria-label="Menu"><span class="dot-sync" id="sync-dot2"></span>Menu</button>
+    <button class="btn desk" data-action="screen" title="TV, phone remote and sync"><span class="dot-sync" id="sync-dot"></span><span id="screen-label">Screen</span></button>
+  </div>
+</header>
+<main id="app"></main>
+<div class="clock" id="clock" hidden aria-live="assertive"></div>
+<div class="modal" id="modal" hidden></div>
+<canvas id="fx" aria-hidden="true"></canvas>
+
+<script src="/app.js"></script>
+</body>
+</html>
