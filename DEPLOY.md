@@ -50,23 +50,26 @@ docker compose -f docker-compose.main.yml restart web     # restart after editin
 
 ## HTTPS with Caddy
 
-1. Point a domain or subdomain at the server (an `A` record to its public IP), e.g. `wara2.example.com`.
+The app lives at **https://wara2.samijandali.com** (main), with an optional test copy at **https://wara2-uat.samijandali.com** (uat).
+
+1. DNS: add an `A` record for `wara2` (and `wara2-uat` if you want the test copy) on `samijandali.com`, pointing at the server's public IP. If the domain is on Cloudflare, set the record to **DNS only** (grey cloud) so Caddy can get its certificate.
 2. Add to `/etc/caddy/Caddyfile`:
 
    ```text
-   wara2.example.com {
+   wara2.samijandali.com {
        encode zstd gzip
        reverse_proxy localhost:3101
    }
 
-   # optional test copy
-   uat.wara2.example.com {
+   # optional test copy (uat branch)
+   wara2-uat.samijandali.com {
        encode zstd gzip
        reverse_proxy localhost:3100
    }
    ```
 
-3. `sudo systemctl reload caddy`. Caddy gets and renews the certificate on its own.
+3. Check and reload: `sudo caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy`. Caddy gets and renews the certificate on its own.
+4. Open https://wara2.samijandali.com: you should see the sign-in page.
 
 Live sync uses Server-Sent Events (`/api/events`). Caddy streams them without extra settings. With nginx instead, add to that `location`: `proxy_buffering off; proxy_read_timeout 1h; proxy_http_version 1.1;`.
 

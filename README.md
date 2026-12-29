@@ -1,5 +1,7 @@
 # Wara2 · ورق
 
+Live at https://wara2.samijandali.com (password protected).
+
 Scoreboard for Tarneeb and Likha nights. The board goes up on the TV, and your phone is the remote.
 
 - **Behind a password:** one shared password for your crew. Each device signs in once.
