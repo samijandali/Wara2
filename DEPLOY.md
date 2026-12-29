@@ -78,17 +78,12 @@ Live sync uses Server-Sent Events (`/api/events`). Caddy streams them without ex
 **Oracle Cloud:** two firewalls sit in front of the app.
 
 - The instance's VCN security list: only TCP 22, 80 and 443 should be open to the internet. Leave 3100 and 3101 closed there.
-- The server's own firewall. This server runs Oracle Linux, which uses `firewalld`. Caddy runs in Docker and reaches the app through the server's private IP (`10.0.0.22:3101`), so the app port has to be open in `firewalld`, the same as the other apps' ports:
+- The server's own firewall (Oracle Linux uses `firewalld`). Normally nothing needs to change here. Only if Caddy logs `dial tcp ...:3101: i/o timeout` and `docker ps` shows the container on `0.0.0.0:3101`, open the port and test:
 
   ```bash
-  sudo firewall-cmd --list-ports                                   # see which app ports are already open
-  sudo firewall-cmd --permanent --add-port=3101/tcp                # main
-  sudo firewall-cmd --permanent --add-port=3100/tcp                # uat, if you run it
-  sudo firewall-cmd --reload
-  curl -s -m 3 http://10.0.0.22:3101/api/health                    # should print {"ok":true,...}
+  sudo firewall-cmd --permanent --add-port=3101/tcp && sudo firewall-cmd --reload
+  curl -sS -m 3 http://10.0.0.22:3101/api/health                   # should print {"ok":true,...}
   ```
-
-  If Caddy logs `dial tcp 10.0.0.22:3101: i/o timeout`, this step (or a container still bound to 127.0.0.1 from an old version) is the cause.
 
 If your other sites already work over HTTPS on this server, this is done.
 
