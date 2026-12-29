@@ -34,7 +34,7 @@ const AWARDS=[
 ];
 
 /* ---------- State ---------- */
-const KEY="wara2-state-v1", PKEY="wara2-prefs-v1", AKEY="wara2-archive-v1", PINKEY="wara2-pin";
+const KEY="wara2-state-v1", PKEY="wara2-prefs-v1", AKEY="wara2-archive-v1", RKEY="wara2-players-v1";
 const pick=a=>a[Math.floor(Math.random()*a.length)];
 const newId=()=>"g"+Date.now().toString(36)+Math.random().toString(36).slice(2,6);
 function defaults(){
@@ -56,43 +56,54 @@ function merge(saved){
   return out;
 }
 let S=defaults();
-let P={sound:true,hview:"table",rtab:"entry",haptics:true};
+let P={sound:true,hview:"table",rtab:"entry",haptics:true,me:"",askedMe:false};
 let localArchive=[];
 let flash=null, lastLine=null;
 /* Per-screen view: every open lands on the start screen; the game itself is shared. */
 let ui={screen:"start",pick:null}, draft=null;
 const inProgress=()=>{const G=S.game==="likha"?S.l:S.t;return !G.over&&(G.rounds.length>0||Date.now()-(S.dealtAt||0)<6*3600e3)};
+/* ---------- Players ----------
+   The player list lives on the server. Games store player ids, so stats follow
+   a person through renames and whoever they partner with. */
+let ROSTER=[], HERE=new Set();
+function loadRoster(){try{const r=localStorage.getItem(RKEY);ROSTER=r?JSON.parse(r):[]}catch(e){ROSTER=[]}}
+function saveRoster(){try{localStorage.setItem(RKEY,JSON.stringify(ROSTER))}catch(e){}}
+const isPid=x=>typeof x==="string"&&x.startsWith("p_");
+const playerById=id=>ROSTER.find(p=>p.id===id)||null;
+function nameOf(x){ if(!x) return ""; const p=playerById(x); if(p) return p.name; return isPid(x)?"Someone":String(x); }
+const visiblePlayers=()=>ROSTER.filter(p=>!p.hidden).slice().sort((a,b)=>a.name.localeCompare(b.name));
+const meName=()=>P.me&&playerById(P.me)?playerById(P.me).name:"";
+async function addPlayer(name){
+  const {status,data}=await api("POST","/api/players",{name});
+  if(status>=400||!data||!data.id) throw new Error((data&&data.error)||"Couldn't add that player");
+  if(!playerById(data.id)){ROSTER.push(data);saveRoster()}
+  return data;
+}
+
 function makeDraft(g){
-  const d= g==="tarneeb"
-    ? {g,teams:[...S.t.teams],players:S.t.players.map(p=>[...p]),s:{...S.t.s}}
-    : {g,players:[...S.l.players],s:{...S.l.s}};
-  d.slot=slotKeys(d).find(k=>!getSlot(d,k).trim())||null;
-  return d;
+  const keep=x=>{const p=playerById(x);return p&&!p.hidden?x:""};
+  return g==="tarneeb"
+    ? {g,teams:[...S.t.teams],players:S.t.players.map(p=>p.map(keep)),s:{...S.t.s}}
+    : {g,players:S.l.players.map(keep),s:{...S.l.s}};
 }
 /* Seats in the setup form: "tp-<team>-<n>" for Tarneeb, "l-<seat>" for Likha. */
 const slotKeys=d=>d.g==="tarneeb"?["tp-0-0","tp-0-1","tp-1-0","tp-1-1"]:["l-0","l-1","l-2","l-3"];
 function getSlot(d,k){const p=k.split("-");return (p[0]==="tp"?d.players[+p[1]][+p[2]]:d.players[+p[1]])||""}
 function setSlot(d,k,v){const p=k.split("-");if(p[0]==="tp")d.players[+p[1]][+p[2]]=v;else d.players[+p[1]]=v}
-/* Everyone who has played here before, most frequent first, for tap-to-seat. */
-function knownPlayers(){
-  const count=new Map(), shown=new Map();
-  const add=(n,w)=>{n=(n||"").trim(); if(!n) return; const k=n.toLowerCase(); count.set(k,(count.get(k)||0)+w); shown.set(k,n)};
-  for(const a of archiveList()){ (a.g==="t"?(a.players||[]).flat():(a.players||[])).forEach(n=>add(n,1)); }
-  S.t.players.flat().forEach(n=>add(n,1)); S.l.players.forEach(n=>add(n,1));
-  return [...count.keys()].sort((x,y)=>count.get(y)-count.get(x)||x.localeCompare(y)).map(k=>shown.get(k)).slice(0,40);
-}
+const draftReady=d=>{const ids=slotKeys(d).map(k=>getSlot(d,k)).filter(Boolean);return ids.length===4&&new Set(ids).size===4};
+const SLOT_LABEL=k=>{const p=k.split("-");if(p[0]==="tp")return "Team "+(+p[1]+1)+", player "+(+p[2]+1);const m=draft&&draft.s.dir==="cw"?["s","w","n","e"]:["s","e","n","w"];return SEAT_LABEL[m[+p[1]]]+" seat"};
 function shuffleDraft(){
   const keys=slotKeys(draft), names=keys.map(k=>getSlot(draft,k));
   for(let i=names.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[names[i],names[j]]=[names[j],names[i]]}
   keys.forEach((k,i)=>setSlot(draft,k,names[i]));
 }
 function startGame(){
-  const d=draft; if(!d) return;
+  const d=draft; if(!d||!draftReady(d)) return;
   if(d.g==="tarneeb"){
-    S.t.teams=d.teams.map((n,i)=>n.trim()||"Team "+(i+1)); S.t.players=d.players.map(p=>p.map(x=>x.trim()));
+    S.t.teams=d.teams.map((n,i)=>n.trim()||"Team "+(i+1)); S.t.players=d.players.map(p=>[...p]);
     Object.assign(S.t,{s:{...d.s},rounds:[],over:null,gid:newId(),e:{b:null,bid:null,tr:null},line:pick(T_IDLE)});
   } else {
-    S.l.players=d.players.map((n,i)=>n.trim()||"Player "+(i+1));
+    S.l.players=[...d.players];
     Object.assign(S.l,{s:{...d.s},rounds:[],over:null,gid:newId(),e:{q:null,qd:false,d:null,dd:false,h:[0,0,0,0]},line:pick(L_IDLE)});
   }
   S.game=d.g; S.fx=null; S.dealtAt=Date.now(); ui={screen:"game",pick:null}; draft=null; P.rtab="entry"; savePrefs();
@@ -116,9 +127,9 @@ const fmt=n=>n<0?"−"+Math.abs(n):String(n);
 const sgn=n=>n>0?"+"+n:n<0?"−"+Math.abs(n):"0";
 const sum=a=>a.reduce((x,y)=>x+y,0);
 const tname=i=>(S.t.teams[i]||"").trim()||"Team "+(i+1);
-const tplayer=(i,j)=>(S.t.players[i][j]||"").trim();
+const tplayer=(i,j)=>nameOf(S.t.players[i][j]);
 const tpair=i=>[tplayer(i,0),tplayer(i,1)].filter(Boolean).join(" & ");
-const pname=i=>(S.l.players[i]||"").trim()||"Player "+(i+1);
+const pname=i=>nameOf(S.l.players[i])||"Player "+(i+1);
 const pairName=k=>pname(k)+" & "+pname(k+2);
 const SEAT_LABEL={s:"Bottom",e:"Right",n:"Top",w:"Left"};
 const seatMap=()=>S.l.s.dir==="cw"?["s","w","n","e"]:["s","e","n","w"];
@@ -184,7 +195,7 @@ function tCommit(){
     T.over={w}; T.wins[w]++;
     line=fill(pick(T_WIN),{team:tname(w),other:tname(1-w)});
     fx={...fx,kind:"win",title:tname(w)+" wins",sub:tot[w]+" to "+tot[1-w],line};
-    archiveAdd({id:T.gid,g:"t",at:Date.now(),teams:[tname(0),tname(1)],players:T.players.map(p=>p.map(x=>(x||"").trim())),rounds:T.rounds,w,final:tot});
+    archiveAdd({id:T.gid,g:"t",at:Date.now(),teams:[tname(0),tname(1)],pids:T.players.map(p=>[...p]),players:T.players.map(p=>p.map(nameOf)),rounds:T.rounds,w,final:tot});
   }
   T.line=line; S.fx=fx; fireFx(fx);
   save(); render();
@@ -234,7 +245,7 @@ function lCommit(){
       title=nm(over.win)+" wins"; sub=nm(over.lose)+" crossed "+tg+" with "+tot[over.lose];
     }
     fx={...fx,kind:"win",title,sub,line};
-    archiveAdd({id:L.gid,g:"l",at:Date.now(),players:[0,1,2,3].map(nm),rounds:L.rounds,over,partners:L.s.partners,final:tot});
+    archiveAdd({id:L.gid,g:"l",at:Date.now(),pids:[...L.players],players:[0,1,2,3].map(nm),rounds:L.rounds,over,partners:L.s.partners,final:tot});
   } else {
     const x=tot.indexOf(Math.max(...tot));
     if(!L.s.partners&&tot[x]>=tg-20&&Math.random()<.45) line=fill(pick(L_DANGER),{x:nm(x),xs:tot[x],gap:tg-tot[x]});
@@ -271,21 +282,32 @@ async function archiveWipe(){
 }
 function computeStats(arch){
   const P2={};
-  const get=n=>{const k=(n||"").trim().toLowerCase(); if(!k) return null;
-    return P2[k]||(P2[k]={name:n.trim(),t:{g:0,w:0,bids:0,made:0,set:0,kab:0},l:{g:0,w:0,lo:0,q:0,qd:0,d:0,pts:0,rounds:0}})};
+  const get=(pid,snap)=>{
+    const key=pid&&isPid(pid)?pid:(snap||"").trim().toLowerCase(); if(!key) return null;
+    if(!P2[key]) P2[key]={key,pid:isPid(pid)?pid:null,name:(pid&&playerById(pid)?playerById(pid).name:(snap||"").trim()),
+      t:{g:0,w:0,bids:0,made:0,set:0,kab:0,partners:{}},l:{g:0,w:0,lo:0,q:0,qd:0,d:0,pts:0,rounds:0},recent:[]};
+    return P2[key];
+  };
   for(const a of arch){
     if(a.g==="t"){
-      [0,1].forEach(ti=>{(a.players&&a.players[ti]||[]).forEach(n=>{
-        const p=get(n); if(!p) return; p.t.g++; if(a.w===ti) p.t.w++;
+      const ids=a.pids||[[],[]], names=a.players||[[],[]];
+      const seat=(ti,j)=>get((ids[ti]||[])[j],(names[ti]||[])[j]);
+      [0,1].forEach(ti=>[0,1].forEach(j=>{
+        const p=seat(ti,j); if(!p) return; const won=a.w===ti, mate=seat(ti,1-j);
+        p.t.g++; if(won) p.t.w++;
+        if(mate){const m=p.t.partners[mate.key]||(p.t.partners[mate.key]={key:mate.key,g:0,w:0}); m.g++; if(won) m.w++;}
         (a.rounds||[]).forEach(r=>{ if(r.b!==ti) return; p.t.bids++; if(r.tr>=r.bid) p.t.made++; else p.t.set++; if(r.tr===13) p.t.kab++; });
-      })});
+        p.recent.push({at:a.at,g:"t",won,mate:mate?mate.key:null,score:(a.final||[])[ti],other:(a.final||[])[1-ti]});
+      }));
     } else if(a.g==="l"){
+      const ids=a.pids||[], o=a.over||{};
       (a.players||[]).forEach((n,i)=>{
-        const p=get(n); if(!p) return; p.l.g++;
-        const o=a.over||{};
+        const p=get(ids[i],n); if(!p) return; p.l.g++;
         const wins=o.partners?[o.win,o.win+2]:[o.win], loses=o.partners?[o.lose,o.lose+2]:[o.lose];
-        if(wins.includes(i)) p.l.w++; if(loses.includes(i)) p.l.lo++;
+        const won=wins.includes(i), lost=loses.includes(i);
+        if(won) p.l.w++; if(lost) p.l.lo++;
         (a.rounds||[]).forEach(r=>{ p.l.rounds++; p.l.pts+=r.p[i]||0; if(r.q===i){p.l.q++; if(r.qd) p.l.qd++} if(r.d===i) p.l.d++; });
+        p.recent.push({at:a.at,g:"l",won,lost,score:(a.final||[])[i]});
       });
     }
   }
@@ -426,7 +448,7 @@ function likhaView(){
     if(danger) pills.push(`<span class="pill hot">Danger zone</span>`);
     return `<article class="card seat pos-${seats[i]} ${started&&sc===mn?"lead":""} ${danger?"danger":""}" style="--c:${lcol(i)}" ${dealer===i&&!L.over?'data-dealer="1"':""}>
       <div class="pills">${pills.join("")}</div>
-      <div class="card-head"><input class="name" id="pname${i}" data-name="l-${i}" value="${esc(L.players[i])}" maxlength="22" aria-label="${SEAT_LABEL[seats[i]]} seat, player name" spellcheck="false"></div>
+      <div class="card-head"><span class="name">${esc(pname(i))}${L.players[i]&&L.players[i]===P.me?' <small class="you">you</small>':""}</span></div>
       <div class="seat-body">
         <div class="score-wrap"><div class="score ${bump("l",i)}">${sc}</div>${floatEl("l",i)}</div>
         <div class="meta col"><span><b>${Math.max(0,s.target-sc)}</b> left</span><span>♠Q <b>${qs}×</b> · 10♦ <b>${ds}×</b></span><span>W <b>${L.wins[i]}</b> · L <b>${L.losses[i]}</b></span></div>
@@ -507,22 +529,29 @@ function hallView(){
   const nT=arch.filter(a=>a.g==="t").length, nL=arch.filter(a=>a.g==="l").length;
   const awards=AWARDS.map(a=>{
     const w=awardWinner(stats,a.k);
-    return `<article class="award ${w?"":"empty"}"><p class="aw-ar">${a.ar}</p><h3>${a.en}</h3>
-      <b class="aw-name">${w?esc(w.p.name):"Nobody yet"}</b><span class="aw-stat">${w?esc(a.unit(w.v)):"Finish a game to claim it"}</span>
-      </article>`;
+    const inner=`<p class="aw-ar">${a.ar}</p><h3>${a.en}</h3>
+      <b class="aw-name">${w?esc(w.p.name):"Nobody yet"}</b><span class="aw-stat">${w?esc(a.unit(w.v)):"Finish a game to claim it"}</span>`;
+    return w?`<button class="award" data-action="profile" data-key="${esc(w.p.key)}">${inner}</button>`:`<article class="award empty">${inner}</article>`;
   }).join("");
   const tp=stats.filter(p=>p.t.g).sort((a,b)=>b.t.w-a.t.w||b.t.g-a.t.g);
   const lp=stats.filter(p=>p.l.g).sort((a,b)=>b.l.w-a.l.w||a.l.lo-b.l.lo);
-  const pct=(a,b)=>b?Math.round(a/b*100)+"%":"-";
-  const tTable=tp.length?`<table><thead><tr><th>Player</th><th>Games</th><th>Won</th><th>Win %</th><th>Bids</th><th>Made</th><th>Set</th><th>Kaboots</th></tr></thead><tbody>${tp.map(p=>`<tr><td>${esc(p.name)}</td><td>${p.t.g}</td><td>${p.t.w}</td><td>${pct(p.t.w,p.t.g)}</td><td>${p.t.bids}</td><td>${p.t.made}</td><td class="${p.t.set?"negv":""}">${p.t.set}</td><td>${p.t.kab}</td></tr>`).join("")}</tbody></table>`:`<p class="hint">No finished Tarneeb games yet. Add player names to each team under Rules & names so stats follow people.</p>`;
-  const lTable=lp.length?`<table><thead><tr><th>Player</th><th>Games</th><th>Won</th><th>Owes tea</th><th>♠Q</th><th>♠Q×2</th><th>10♦</th><th>Pts/round</th></tr></thead><tbody>${lp.map(p=>`<tr><td>${esc(p.name)}</td><td>${p.l.g}</td><td>${p.l.w}</td><td class="${p.l.lo?"negv":""}">${p.l.lo}</td><td>${p.l.q}</td><td>${p.l.qd}</td><td>${p.l.d}</td><td>${p.l.rounds?(p.l.pts/p.l.rounds).toFixed(1):"0"}</td></tr>`).join("")}</tbody></table>`:`<p class="hint">No finished Likha games yet.</p>`;
+  const people=stats.slice().sort((a,b)=>(b.t.w+b.l.w)-(a.t.w+a.l.w)||(b.t.g+b.l.g)-(a.t.g+a.l.g));
+  const board=people.length?`<div class="lb">${people.map((p,i)=>`<button class="lb-row" data-action="profile" data-key="${esc(p.key)}">
+      <span class="lb-rank">${i+1}</span>
+      <span class="lb-name">${esc(p.name)}${p.pid&&p.pid===P.me?' <span class="you">you</span>':""}</span>
+      <span class="lb-meta">${p.t.g?`Tarneeb ${p.t.w}-${p.t.g-p.t.w}`:""}${p.t.g&&p.l.g?" · ":""}${p.l.g?`Likha ${p.l.w}-${p.l.g-p.l.w}`:""}</span>
+      <span class="lb-chev" aria-hidden="true">›</span></button>`).join("")}</div>`:`<p class="hint">No finished games yet. Play one and everyone who sat down shows up here.</p>`;
+  const tTable=tp.length?`<table><thead><tr><th>Player</th><th>Games</th><th>Won</th><th>Win %</th><th>Bids</th><th>Made</th><th>Set</th><th>Kaboots</th></tr></thead><tbody>${tp.map(p=>`<tr><td><button class="linkish" data-action="profile" data-key="${esc(p.key)}">${esc(p.name)}</button></td><td>${p.t.g}</td><td>${p.t.w}</td><td>${pct(p.t.w,p.t.g)}</td><td>${p.t.bids}</td><td>${p.t.made}</td><td class="${p.t.set?"negv":""}">${p.t.set}</td><td>${p.t.kab}</td></tr>`).join("")}</tbody></table>`:`<p class="hint">No finished Tarneeb games yet.</p>`;
+  const lTable=lp.length?`<table><thead><tr><th>Player</th><th>Games</th><th>Won</th><th>Owes tea</th><th>♠Q</th><th>♠Q×2</th><th>10♦</th><th>Pts/round</th></tr></thead><tbody>${lp.map(p=>`<tr><td><button class="linkish" data-action="profile" data-key="${esc(p.key)}">${esc(p.name)}</button></td><td>${p.l.g}</td><td>${p.l.w}</td><td class="${p.l.lo?"negv":""}">${p.l.lo}</td><td>${p.l.q}</td><td>${p.l.qd}</td><td>${p.l.d}</td><td>${p.l.rounds?(p.l.pts/p.l.rounds).toFixed(1):"0"}</td></tr>`).join("")}</tbody></table>`:`<p class="hint">No finished Likha games yet.</p>`;
   return `<section class="hall" aria-label="Hall of shame">
     <div class="hall-head"><h2>Hall of Shame <span lang="ar">لوحة الفضايح</span></h2>
-      <button class="ghost" data-action="hall-back">${ui.back==="game"?"Back to the game":"Back"}</button></div>
-    <p class="hint">${nT} Tarneeb and ${nL} Likha game${nL===1?"":"s"} on record. Stats update when a game ends and follow people by name.</p>
+      <button class="ghost" data-action="back">${ui.prev&&ui.prev.screen==="game"?"Back to the game":"Back"}</button></div>
+    <p class="hint">${nT} Tarneeb and ${nL} Likha game${nL===1?"":"s"} on record. Tap anyone to see their stats and partners.</p>
     <div class="awards">${awards}</div>
-    <div class="hall-tables"><section><h3>Tarneeb</h3>${tTable}</section><section><h3>Likha</h3>${lTable}</section></div>
-    <div class="row end"><button class="ghost danger" data-action="wipe-stats" ${arch.length?"":"disabled"}>Wipe all stats</button></div>
+    <h3 class="sec">Leaderboard</h3>
+    ${board}
+    ${people.length?`<details class="full-tables"><summary>Full stats tables</summary><div class="hall-tables"><section><h3>Tarneeb</h3>${tTable}</section><section><h3>Likha</h3>${lTable}</section></div></details>`:""}
+    <div class="row end"><button class="ghost" data-action="players">Manage players</button><button class="ghost danger" data-action="wipe-stats" ${arch.length?"":"disabled"}>Wipe all stats</button></div>
   </section>`;
 }
 
@@ -553,8 +582,7 @@ function startView(){
   if(isT){
     who=`<div class="team-names">${[0,1].map(i=>`<fieldset class="t${i}"><legend>Team ${i+1}</legend>
         <div class="tn-row"><input id="d-t${i}" data-dname="t-${i}" value="${esc(d.teams[i])}" maxlength="30" aria-label="Team ${i+1} name"><button class="icon" data-action="ddice" data-v="${i}" aria-label="Random name for team ${i+1}" title="Random team name">${DIE}</button></div>
-        <input id="d-tp${i}a" data-dname="tp-${i}-0" class="${d.slot===`tp-${i}-0`?"slot-on":""}" value="${esc(d.players[i][0])}" maxlength="22" placeholder="Player ${i*2+1}" aria-label="Team ${i+1}, first player">
-        <input id="d-tp${i}b" data-dname="tp-${i}-1" class="${d.slot===`tp-${i}-1`?"slot-on":""}" value="${esc(d.players[i][1])}" maxlength="22" placeholder="Player ${i*2+2}" aria-label="Team ${i+1}, second player">
+        ${seatBtn(d,`tp-${i}-0`,"Player 1")}${seatBtn(d,`tp-${i}-1`,"Player 2")}
       </fieldset>`).join("")}</div>`;
     rules=`<div class="rules">
       ${seg("Play to","target",[31,41,51,61].map(v=>[v,v]),d.s.target,"dset")}
@@ -564,34 +592,106 @@ function startView(){
     </div>`;
   } else {
     const m=d.s.dir==="cw"?["s","w","n","e"]:["s","e","n","w"];
-    who=`<div class="seat-names">${[0,1,2,3].map(i=>`<label class="sn sn-${m[i]}"><span>${SEAT_LABEL[m[i]]}</span><input id="d-l${i}" data-dname="l-${i}" class="${d.slot===`l-${i}`?"slot-on":""}" value="${esc(d.players[i])}" maxlength="22" placeholder="Player ${i+1}"></label>`).join("")}<div class="sn-mid" aria-hidden="true">Table</div></div>`;
+    who=`<div class="seat-names">${[0,1,2,3].map(i=>`<div class="sn sn-${m[i]}">${seatBtn(d,`l-${i}`,SEAT_LABEL[m[i]])}</div>`).join("")}<div class="sn-mid" aria-hidden="true">Table</div></div>`;
     rules=`<div class="rules">
       ${seg("Game ends at","target",[61,101,151,201].map(v=>[v,v]),d.s.target,"dset")}
       ${seg("Direction of play","dir",[["ccw","Counter-clockwise ↺"],["cw","Clockwise ↻"]],d.s.dir,"dset")}
       ${seg("Partners (across the table)","partners",[[false,"No"],[true,"Yes"]],d.s.partners,"dset")}
     </div>`;
   }
+  const filled=slotKeys(d).filter(k=>getSlot(d,k)).length, ready=draftReady(d);
   return `<section class="start" aria-label="Set up ${isT?"Tarneeb":"Likha"}">
     <div class="setup">
       <div class="setup-head"><h3>${isT?"Tarneeb":"Likha"} <span lang="ar">${isT?"طرنيب":"ليخة"}</span></h3><button class="ghost" data-action="unpick">Pick a different game</button></div>
-      <h3 style="margin:0;font:400 1.4rem var(--display);color:var(--muted)">${isT?"Who's on which team?":"Who sits where?"}</h3>
+      <div class="step-label"><span class="setup-q">${isT?"Who's on which team?":"Who sits where?"}</span><button class="quick" data-action="shuffle" ${filled<2?"disabled":""}>Shuffle ${isT?"teams":"seats"}</button></div>
       ${who}
-      ${rosterHTML(d)}
+      <p class="hint">Tap a spot to pick who's there.${ROSTER.length?"":" Add everyone once and they're saved for next time."}</p>
       ${rules}
       ${warn}
-      <button class="go" data-action="deal">Yalla, deal</button>
+      <button class="go" data-action="deal" ${ready?"":"disabled"}>${ready?"Yalla, deal":`Pick ${4-filled} more player${4-filled===1?"":"s"}`}</button>
     </div>
   </section>`;
 }
+function seatBtn(d,k,label){
+  const id=getSlot(d,k), name=id?nameOf(id):"";
+  return `<button class="seat-btn ${id?"filled":""}" data-action="pickseat" data-k="${k}" aria-label="${esc(label)}: ${id?esc(name):"empty, tap to choose"}">
+    <small>${esc(label)}</small><b>${id?esc(name)+(id===P.me?' <span class="you">you</span>':""):"Choose…"}</b></button>`;
+}
 
-function rosterHTML(d){
-  const roster=knownPlayers();
-  const seated=new Set(slotKeys(d).map(k=>getSlot(d,k).trim().toLowerCase()).filter(Boolean));
-  return `<div class="roster">
-    <div class="step-label"><span>${roster.length?"Tap a name to seat them":"Type each name into a seat"}</span><button class="quick" data-action="shuffle">Shuffle ${d.g==="tarneeb"?"teams":"seats"}</button></div>
-    ${roster.length?`<div class="roster-chips">${roster.map(n=>`<button class="rchip ${seated.has(n.toLowerCase())?"on":""}" data-action="seat" data-who="${esc(n)}" aria-pressed="${seated.has(n.toLowerCase())}">${esc(n)}</button>`).join("")}</div>
-    <p class="hint">A name goes into the highlighted seat. Tap a seat first to choose it. Tap a seated name to take them out.</p>`:`<p class="hint">Names you use are remembered here for next time.</p>`}
-  </div>`;
+/* Bottom sheet listing everyone: people with the app open right now first. */
+function pickerHTML(k){
+  const d=draft, cur=getSlot(d,k);
+  const where=id=>{const at=slotKeys(d).find(x=>x!==k&&getSlot(d,x)===id); return at?SLOT_LABEL(at):""};
+  const row=p=>{const w=where(p.id);
+    return `<button class="pick-row ${p.id===cur?"on":""}" data-action="choose" data-pid="${p.id}" data-k="${k}">
+      <span class="pr-name">${esc(p.name)}${p.id===P.me?' <span class="you">you</span>':""}</span>
+      <span class="pr-meta">${p.id===cur?"Here now":w?"Swap from "+esc(w):HERE.has(p.id)?'<span class="online">● online</span>':""}</span></button>`};
+  const all=visiblePlayers(), here=all.filter(p=>HERE.has(p.id)), rest=all.filter(p=>!HERE.has(p.id));
+  return `<h2>${esc(SLOT_LABEL(k))}</h2>
+    ${all.length?"":`<p class="hint">No players yet. Add your crew once and they're saved for every game.</p>`}
+    ${here.length?`<h3>Online now</h3><div class="pick-list">${here.map(row).join("")}</div>`:""}
+    ${rest.length?`${here.length?"<h3>Everyone else</h3>":""}<div class="pick-list">${rest.map(row).join("")}</div>`:""}
+    <form id="add-player" class="add-row" data-k="${k}"><input id="new-player" maxlength="24" placeholder="New player's name" autocomplete="off" aria-label="New player's name"><button class="go" type="submit">Add</button></form>
+    <div class="row end">${cur?`<button class="ghost" data-action="clearseat" data-k="${k}">Leave empty</button>`:""}<button class="ghost" data-action="close">Cancel</button></div>`;
+}
+
+/* ---------- Players page ---------- */
+function playersView(){
+  const shown=visiblePlayers(), hidden=ROSTER.filter(p=>p.hidden).sort((a,b)=>a.name.localeCompare(b.name));
+  const row=p=>`<div class="pl-row ${p.hidden?"is-hidden":""}">
+      <input value="${esc(p.name)}" data-pid="${p.id}" class="pl-name" maxlength="24" aria-label="Name for ${esc(p.name)}">
+      ${HERE.has(p.id)?'<span class="online" title="Has the app open">●</span>':""}
+      <button class="ghost sm" data-action="profile" data-key="${p.id}">Stats</button>
+      <button class="ghost sm" data-action="${p.hidden?"unhide":"hide"}" data-pid="${p.id}">${p.hidden?"Bring back":"Hide"}</button>
+    </div>`;
+  return `<section class="hall players-page" aria-label="Players">
+    <div class="hall-head"><h2>Players</h2><button class="ghost" data-action="back">Back</button></div>
+    <p class="hint">Everyone who plays. Rename someone by editing their name. Hiding takes them out of the pickers but keeps their stats.</p>
+    <form id="add-player" class="add-row"><input id="new-player" maxlength="24" placeholder="Add a player" autocomplete="off" aria-label="New player's name"><button class="go" type="submit">Add</button></form>
+    <div class="pl-list">${shown.map(row).join("")||'<p class="hint">No players yet.</p>'}</div>
+    ${hidden.length?`<details class="hidden-players"><summary>Hidden (${hidden.length})</summary><div class="pl-list">${hidden.map(row).join("")}</div></details>`:""}
+  </section>`;
+}
+
+/* ---------- Player profile ---------- */
+const pct=(a,b)=>b?Math.round(a/b*100)+"%":"-";
+function profileView(){
+  const stats=computeStats(archiveList()), st=stats.find(x=>x.key===ui.key);
+  const pl=playerById(ui.key), name=pl?pl.name:st?st.name:"Player";
+  const back=`<button class="ghost" data-action="back">Back</button>`;
+  const mine=ui.key===P.me;
+  const head=`<div class="hall-head"><h2>${esc(name)}${mine?' <span class="you big">you</span>':""}</h2>${back}</div>
+    ${isPid(ui.key)&&!mine?`<button class="quick" data-action="setme" data-pid="${ui.key}">This is me</button>`:""}`;
+  if(!st) return `<section class="hall profile" aria-label="${esc(name)}">${head}<p class="hint">No finished games yet. Stats show up here after ${esc(name)}'s first game.</p></section>`;
+  const t=st.t, l=st.l;
+  const partners=Object.values(t.partners).map(m=>({...m,name:(stats.find(x=>x.key===m.key)||{}).name||"?"})).sort((a,b)=>b.g-a.g||b.w-a.w);
+  const best=partners.filter(m=>m.g>=2).sort((a,b)=>b.w/b.g-a.w/a.g||b.g-a.g)[0];
+  const tiles=(arr)=>`<div class="tiles">${arr.map(([v,k])=>`<div class="tile"><b>${v}</b><span>${k}</span></div>`).join("")}</div>`;
+  const recent=st.recent.slice().sort((a,b)=>b.at-a.at).slice(0,10);
+  const dateFmt=ts=>{try{return new Date(ts).toLocaleDateString(undefined,{month:"short",day:"numeric"})}catch(e){return ""}};
+  return `<section class="hall profile" aria-label="${esc(name)}">${head}
+    ${t.g?`<section class="pcard"><h3>Tarneeb <span lang="ar">طرنيب</span></h3>
+      ${tiles([[t.g,"games"],[t.w,"won"],[pct(t.w,t.g),"win rate"],[pct(t.made,t.bids),"bids made"],[t.set,"times set"],[t.kab,"kaboots"]])}
+      ${partners.length?`<h4>Partners</h4>${best?`<p class="hint">Best with <b>${esc(best.name)}</b>: won ${best.w} of ${best.g}.</p>`:""}
+      <div class="pt-list">${partners.map(m=>`<div class="pt-row"><span>${esc(m.name)}</span><span>${m.w}-${m.g-m.w}</span><span class="pt-bar"><i style="width:${m.g?m.w/m.g*100:0}%"></i></span><span>${pct(m.w,m.g)}</span></div>`).join("")}</div>`:""}
+    </section>`:""}
+    ${l.g?`<section class="pcard"><h3>Likha <span lang="ar">ليخة</span></h3>
+      ${tiles([[l.g,"games"],[l.w,"won"],[l.lo,"owed the tea"],[l.q,"Queens eaten"],[l.d,"10♦ taken"],[l.rounds?(l.pts/l.rounds).toFixed(1):"0","points a round"]])}
+    </section>`:""}
+    <section class="pcard"><h3>Recent games</h3>
+      <div class="recent">${recent.map(r=>`<div class="rc-row"><span class="rc-date">${dateFmt(r.at)}</span><span>${r.g==="t"?"Tarneeb":"Likha"}${r.g==="t"&&r.mate?` with ${esc((stats.find(x=>x.key===r.mate)||{}).name||"?")}`:""}</span><span class="rc-res ${r.won?"w":"l"}">${r.won?"Won":r.g==="l"&&!r.lost?"Played":"Lost"}${r.g==="t"&&r.score!=null?` ${fmt(r.score)} to ${fmt(r.other)}`:r.g==="l"&&r.score!=null?` · ${r.score} pts`:""}</span></div>`).join("")}</div>
+    </section>
+  </section>`;
+}
+
+/* ---------- Who are you? (once per device) ---------- */
+function whoamiHTML(){
+  const all=visiblePlayers();
+  return `<h2>Who are you?</h2>
+    <p class="hint">Pick yourself so this phone can show your stats and mark you as online when seats are picked. You can change it in the menu.</p>
+    <div class="pick-list">${all.map(p=>`<button class="pick-row ${p.id===P.me?"on":""}" data-action="setme" data-pid="${p.id}"><span class="pr-name">${esc(p.name)}</span></button>`).join("")}</div>
+    <form id="add-player" class="add-row" data-me="1"><input id="new-player" maxlength="24" placeholder="I'm not on the list: my name" autocomplete="off" aria-label="Your name"><button class="go" type="submit">Add me</button></form>
+    <div class="row end"><button class="ghost" data-action="notme">Just watching</button></div>`;
 }
 
 /* ---------- Chart ---------- */
@@ -638,13 +738,13 @@ function render(){
   document.body.classList.toggle("at-start",!inGame);
   const app=document.getElementById("app");
   app.className=inGame?"":"solo";
-  app.innerHTML= ui.screen==="hall"?hallView(): ui.screen==="start"?startView(): g==="tarneeb"?tarneebView():likhaView();
+  app.innerHTML= ui.screen==="hall"?hallView(): ui.screen==="players"?playersView(): ui.screen==="player"?profileView(): ui.screen==="start"?startView(): g==="tarneeb"?tarneebView():likhaView();
   document.getElementById("now").innerHTML=inGame?(g==="tarneeb"?`Tarneeb <span class="ar" lang="ar">طرنيب</span>`:`Likha <span class="ar" lang="ar">ليخة</span>`):"";
   const G=g==="tarneeb"?S.t:S.l;
   document.getElementById("btn-undo").disabled=!G.rounds.length;
   document.getElementById("btn-hall").hidden=ui.screen==="hall";
-  document.getElementById("btn-sound").textContent=P.sound?"Sound on":"Sound off";
-  document.getElementById("screen-label").textContent={both:"Screen",tv:"TV view",remote:"Phone remote"}[m];
+  document.body.classList.toggle("in-game",inGame);
+
   renderSync();
   if(P.hview==="chart") requestAnimationFrame(drawChart);
   flash=null;
@@ -654,7 +754,32 @@ function render(){
 /* ---------- Modal ---------- */
 const modal=document.getElementById("modal");
 function openModal(html,cls=""){modal.innerHTML=`<div class="sheet ${cls}" role="dialog" aria-modal="true">${html}</div>`;modal.dataset.kind=cls;modal.hidden=false;const f=modal.querySelector("button.go,button");f&&f.focus()}
-function closeModal(){modal.hidden=true;modal.innerHTML="";modal.dataset.kind="";render()}
+function closeModal(){ if(modal.dataset.kind==="whoami"){P.askedMe=true;savePrefs()} modal.hidden=true;modal.innerHTML="";modal.dataset.kind="";ui.pickK=null;render()}
+function closeSheet(){ modal.hidden=true; modal.innerHTML=""; modal.dataset.kind=""; ui.pickK=null; }
+function go(screen,extra={}){ const prev={...ui}; ui={screen,pick:null,...extra,prev}; render(); scrollTo(0,0); }
+function formError(anchor,msg){
+  if(!anchor) return; let e=anchor.parentElement.querySelector(".form-err");
+  if(!e){ e=document.createElement("p"); e.className="form-err"; e.setAttribute("role","alert"); anchor.insertAdjacentElement("afterend",e); }
+  e.textContent=msg;
+}
+/* Adding a player from the seat picker, the players page or "who are you". */
+document.addEventListener("submit",async ev=>{
+  if(ev.target.id!=="add-player") return;
+  ev.preventDefault();
+  const f=ev.target, input=f.querySelector("#new-player"), name=input.value.trim(), btn=f.querySelector("button");
+  if(!name) return;
+  btn.disabled=true;
+  try{
+    const pl=await addPlayer(name);
+    if(f.dataset.me){ setMe(pl.id); closeSheet(); }
+    else if(f.dataset.k&&draft){
+      const k=f.dataset.k, at=slotKeys(draft).find(x=>x!==k&&getSlot(draft,x)===pl.id);
+      if(at) setSlot(draft,at,getSlot(draft,k));
+      setSlot(draft,k,pl.id); closeSheet();
+    } else input.value="";
+    SFX.tap(); render();
+  }catch(e){ btn.disabled=false; formError(f,e.message); }
+});
 function seg(label,key,opts,cur,action="set"){
   return `<div class="field"><span>${label}</span><div class="seg">${opts.map(([v,l])=>`<button data-action="${action}" data-key="${key}" data-val="${v}" class="${String(v)===String(cur)?"on":""}" aria-pressed="${String(v)===String(cur)}">${l}</button>`).join("")}</div></div>`;
 }
@@ -666,13 +791,11 @@ function settingsHTML(){
       ${seg("Bidders who make it score","mode",[["tricks","The tricks they took"],["bid","Only their bid"]],s.mode)}
       ${seg("When the bidders get set, the other team scores its tricks","opp",[[true,"Yes"],[false,"No"]],s.opp)}
       ${seg("Kaboot (bid 13 and take all 13)","kaboot",[["normal","Scores like any round"],["wins","Wins the game on the spot"]],s.kaboot)}
-      <h3>Teams and who's on them</h3>
-      <div class="team-names">${[0,1].map(i=>`<fieldset class="t${i}"><legend>Team ${i+1}</legend>
-        <input id="set-t${i}" data-name="t-${i}" value="${esc(S.t.teams[i])}" maxlength="30" aria-label="Team ${i+1} name" class="sn-in">
-        <input id="set-tp${i}a" data-name="tp-${i}-0" value="${esc(S.t.players[i][0])}" maxlength="22" placeholder="Player" aria-label="Team ${i+1}, first player">
-        <input id="set-tp${i}b" data-name="tp-${i}-1" value="${esc(S.t.players[i][1])}" maxlength="22" placeholder="Player" aria-label="Team ${i+1}, second player">
+      <h3>Team names</h3>
+      <div class="team-names">${[0,1].map(i=>`<fieldset class="t${i}"><legend>${esc(tpair(i)||"Team "+(i+1))}</legend>
+        <input id="set-t${i}" data-name="t-${i}" value="${esc(S.t.teams[i])}" maxlength="30" aria-label="Team ${i+1} name">
       </fieldset>`).join("")}</div>
-      <p class="hint">Player names feed the Hall of Shame, so spell them the same way every night. Rule changes apply from the next round.</p>
+      <p class="hint">Rule changes apply from the next round. To change who's playing, start a new game from the menu.</p>
       <div class="row end"><button class="ghost" data-action="reset-tallies">Clear games-won tally</button><button class="go" data-action="close">Done</button></div>`;
   }
   const s=S.l.s;
@@ -681,20 +804,20 @@ function settingsHTML(){
     ${seg("Direction of play","dir",[["ccw","Counter-clockwise ↺"],["cw","Clockwise ↻"]],s.dir)}
     ${seg("Partners (players sitting across from each other)","partners",[[false,"Every player for themselves"],[true,"Partners"]],s.partners)}
     <h3>Who sits where</h3>
-    <div class="seat-names">${(()=>{const m=seatMap();return [0,1,2,3].map(i=>`<label class="sn sn-${m[i]}"><span>${SEAT_LABEL[m[i]]}</span><input id="set-l${i}" data-name="l-${i}" value="${esc(S.l.players[i])}" maxlength="22"></label>`).join("")})()}<div class="sn-mid" aria-hidden="true">Table</div></div>
-    <p class="hint">Match these to your real table. Scores stay with the seat, so move people around only between games. Each round is 36 points: 13 hearts, Queen of ♠ for 13, 10♦ for 10 (doubled: 26 and 20).</p>
+    <p class="hint">${(()=>{const m=seatMap();return [0,1,2,3].map(i=>SEAT_LABEL[m[i]]+": <b>"+esc(pname(i))+"</b>").join(" · ")})()}</p>
+    <p class="hint">To change who's playing, start a new game from the menu. Each round is 36 points: 13 hearts, Queen of ♠ for 13, 10♦ for 10 (doubled: 26 and 20).</p>
     <div class="row end"><button class="ghost" data-action="reset-tallies">Clear wins and losses</button><button class="go" data-action="close">Done</button></div>`;
 }
 function screenHTML(){
   const m=mode();
-  const st={live:["live","Synced. Rounds entered on any screen show up on all of them."],connecting:["connecting","Connecting to the server…"],slow:["slow","Reconnecting… Scores still save on this screen and catch up when it's back."],error:["error","Can't reach the server. Scores still save on this screen and sync when it's back."],pin:["error","Locked. Enter the table PIN to sync."]}[syncStatus]||["",""];
+  const st={live:["live","Synced. Rounds entered on any screen show up on all of them."],connecting:["connecting","Connecting to the server…"],slow:["slow","Reconnecting… Scores still save on this screen and catch up when it's back."],error:["error","Can't reach the server. Scores still save on this screen and sync when it's back."]}[syncStatus]||["",""];
   return `<h2>Screens</h2>
     ${seg("This screen shows","mode",[["both","Board and entry pad"],["tv","TV: board only"],["remote","Phone remote: entry pad only"]],m,"mode")}
     <div class="status"><span class="dot-sync ${st[0]}"></span><span>${st[1]}</span></div>
     <h3>Phone as a remote</h3>
     <ol>
       <li>On the laptop plugged into the TV, open <b>${esc(location.host)}</b>, pick <b>TV: board only</b>, then Full screen.</li>
-      <li>On your phone, open the same address. It starts as the remote on its own.</li>
+      <li>On your phone, open the same address and sign in. It starts as the remote on its own.</li>
       <li>Click once anywhere on the laptop page so the TV is allowed to play sounds.</li>
     </ol>
     <h3>Install on your phone</h3>
@@ -705,12 +828,14 @@ function screenHTML(){
 function menuHTML(){
   const inGame=ui.screen==="game";
   const items=[];
-  if(inGame) items.push(["settings","Rules & names"],["new","New game"]);
+  if(inGame) items.push(["settings","Rules & team names"],["new","New game"]);
   if(ui.screen!=="hall") items.push(["hall","Hall of Shame"]);
+  if(P.me&&playerById(P.me)) items.push(["mystats","My stats"]);
+  items.push(["players","Players"],["whoami",P.me&&playerById(P.me)?"Not "+meName()+"? Switch":"Who are you?"]);
   items.push(["sound",P.sound?"Turn sound off":"Turn sound on"]);
   if("vibrate" in navigator) items.push(["haptics",P.haptics?"Turn vibration off":"Turn vibration on"]);
-  items.push(["screen","Screens & sync"]);
-  return `<h2>Menu</h2><div class="menu-list">${items.map(([a,l])=>`<button data-action="${a}">${a==="screen"?`<span class="dot-sync ${syncStatus==="local"?"":syncStatus}"></span>`:""}${l}</button>`).join("")}</div>
+  items.push(["screen","Screens & sync"],["logout","Sign out on this device"]);
+  return `<h2>Menu</h2>${meName()?`<p class="hint">Signed in as a player: <b>${esc(meName())}</b></p>`:""}<div class="menu-list">${items.map(([a,l])=>`<button data-action="${a}">${a==="screen"?`<span class="dot-sync ${syncStatus==="local"?"":syncStatus}"></span>`:""}${l}</button>`).join("")}</div>
     <div class="row end"><button class="ghost" data-action="close">Close</button></div>`;
 }
 function clockHTML(){
@@ -812,25 +937,24 @@ function loop(){
 /* ---------- Sync with the Wara2 server ---------- */
 /* Every change is saved here first, then sent to the server, which pushes it to
    every other open screen over Server-Sent Events. The newest revision wins. */
-let syncStatus="connecting", writing=false, dirty=false, wTimer=null, es=null, pinRequired=false, booted=false, backoff=1000;
+let syncStatus="connecting", writing=false, dirty=false, wTimer=null, es=null, booted=false, backoff=1000;
 const sleep=ms=>new Promise(r=>setTimeout(r,ms));
-function getPin(){try{return localStorage.getItem(PINKEY)||""}catch(e){return ""}}
+function toLogin(){ location.href="/login"; }
 async function api(method,path,body){
-  const r=await fetch(path,{method,cache:"no-store",headers:{"Content-Type":"application/json","X-Pin":getPin()},body:body===undefined?undefined:JSON.stringify(body)});
-  if(r.status===401){ setSync("pin"); askPin(); throw Object.assign(new Error("PIN needed"),{status:401}); }
+  const r=await fetch(path,{method,cache:"no-store",credentials:"same-origin",headers:{"Content-Type":"application/json"},body:body===undefined?undefined:JSON.stringify(body)});
+  if(r.status===401){ toLogin(); throw Object.assign(new Error("Signed out"),{status:401}); }
   const data=(r.headers.get("content-type")||"").includes("json")?await r.json().catch(()=>null):null;
-  if(!r.ok&&r.status!==409) throw Object.assign(new Error("HTTP "+r.status),{status:r.status,data});
+  if(!r.ok&&r.status!==409) throw Object.assign(new Error((data&&data.error)||"HTTP "+r.status),{status:r.status,data});
   return {status:r.status,data};
 }
 function renderSync(){
-  for(const id of ["sync-dot","sync-dot2"]){const d=document.getElementById(id); if(d) d.className="dot-sync "+(syncStatus==="pin"?"error":syncStatus);}
+  for(const id of ["sync-dot","sync-dot2"]){const d=document.getElementById(id); if(d) d.className="dot-sync "+syncStatus;}
   const hint=document.getElementById("sound-hint");
   if(hint) hint.hidden=!(P.sound&&mode()==="tv"&&!(AC&&AC.state==="running"));
 }
 function setSync(s){ if(s===syncStatus) return; syncStatus=s; renderSync(); if(!modal.hidden&&modal.dataset.kind==="screen") openModal(screenHTML(),"screen"); }
 function queueRemote(){ clearTimeout(wTimer); wTimer=setTimeout(flush,150); }
 async function flush(){
-  if(syncStatus==="pin") return;
   if(writing){dirty=true;return}
   writing=true; dirty=false;
   try{
@@ -877,7 +1001,22 @@ async function loadArchive(){
 function connectEvents(){
   if(es) es.close();
   let first=true;
-  es=new EventSource("/api/events"+(pinRequired?"?pin="+encodeURIComponent(getPin()):""));
+  es=new EventSource("/api/events"+(P.me?"?me="+encodeURIComponent(P.me):""));
+  es.addEventListener("players",ev=>{
+    let list; try{list=JSON.parse(ev.data)}catch(e){return}
+    if(!Array.isArray(list)) return;
+    ROSTER=list; saveRoster();
+    if(P.me&&!playerById(P.me)){P.me="";savePrefs()}
+    maybeAskWho();
+    if(document.activeElement&&document.activeElement.matches(".pl-name,#new-player")) return; // don't yank a name being typed
+    if(!modal.hidden&&modal.dataset.kind==="picker"&&ui.pickK) openModal(pickerHTML(ui.pickK),"picker");
+    render();
+  });
+  es.addEventListener("presence",ev=>{
+    try{HERE=new Set(JSON.parse(ev.data).ids||[])}catch(e){return}
+    if(!modal.hidden&&modal.dataset.kind==="picker"&&ui.pickK&&!(document.activeElement&&document.activeElement.id==="new-player")) openModal(pickerHTML(ui.pickK),"picker");
+    if(ui.screen==="players") render();
+  });
   es.addEventListener("state",ev=>{
     let live; try{live=JSON.parse(ev.data)}catch(e){return}
     setSync("live"); backoff=1000;
@@ -897,37 +1036,28 @@ function connectEvents(){
   es.addEventListener("archive",()=>loadArchive());
   es.onerror=()=>{
     if(es.readyState===EventSource.CLOSED){
-      // The browser gave up (server down, or a wrong PIN). Check which, then retry.
       setSync("error");
-      setTimeout(async()=>{ try{ await api("GET","/api/health"); await api("GET","/api/state"); connectEvents(); }catch(e){ if(e.status!==401) setTimeout(connectEvents,5000); } },3000);
+      // The browser gave up (server down, or signed out). Check which, then retry.
+      setTimeout(async()=>{ try{ await api("GET","/api/health"); await api("GET","/api/config"); connectEvents(); }catch(e){ if(e.status!==401) setTimeout(connectEvents,5000); } },3000);
     } else setSync("slow");
   };
 }
 async function initSync(){
   setSync("connecting");
-  try{ const r=await fetch("/api/config",{cache:"no-store"}); pinRequired=!!(await r.json()).pinRequired; }
-  catch(e){ setSync("error"); setTimeout(initSync,5000); return; }
-  if(pinRequired&&!getPin()){ setSync("pin"); askPin(); return; }
+  try{ await api("GET","/api/config"); }
+  catch(e){ if(e.status===401) return; setSync("error"); setTimeout(initSync,5000); return; }
   connectEvents();
 }
-function askPin(msg){
-  if(!modal.hidden&&modal.dataset.kind==="pin") return;
-  openModal(`<h2>Enter the table PIN</h2>
-    <p class="hint">${esc(msg||"This scoreboard is locked. Ask whoever runs it for the PIN. You only enter it once on each device.")}</p>
-    <form id="pin-form" class="row"><input id="pin-in" class="pin-in" type="password" inputmode="numeric" autocomplete="current-password" maxlength="64" aria-label="Table PIN" required><button class="go" type="submit">Unlock</button></form>`,"pin");
-  setTimeout(()=>{const i=document.getElementById("pin-in"); i&&i.focus()},60);
+/* Ask once per device who's holding it (not on the TV). */
+function maybeAskWho(){
+  if(P.me||P.askedMe||mode()==="tv"||!ROSTER.some(p=>!p.hidden)) return;
+  if(!modal.hidden) return;
+  openModal(whoamiHTML(),"whoami");
 }
-document.addEventListener("submit",async ev=>{
-  if(ev.target.id!=="pin-form") return;
-  ev.preventDefault();
-  const v=document.getElementById("pin-in").value.trim();
-  let ok=false;
-  try{ const r=await fetch("/api/state",{cache:"no-store",headers:{"X-Pin":v}}); ok=r.status!==401; }catch(e){ ok=false; }
-  if(!ok){ modal.hidden=true; modal.dataset.kind=""; askPin("That PIN didn't work. Try again."); return; }
-  try{localStorage.setItem(PINKEY,v)}catch(e){}
-  modal.hidden=true; modal.innerHTML=""; modal.dataset.kind="";
-  syncStatus="connecting"; connectEvents();
-});
+function setMe(pid){
+  P.me=pid||""; P.askedMe=true; savePrefs();
+  connectEvents(); // tells the server who's online
+}
 
 /* ---------- Actions ---------- */
 function undo(){
@@ -964,7 +1094,7 @@ function setMode(m){
 document.addEventListener("click",ev=>{
   if(P.sound) {ac(); setTimeout(renderSync,300)}
   const el=ev.target.closest("[data-action]");
-  if(!el){ if(ev.target===modal&&modal.dataset.kind!=="pin") closeModal(); return; }
+  if(!el){ if(ev.target===modal) closeModal(); return; }
   const a=el.dataset.action, v=el.dataset.v!=null?Number(el.dataset.v):null;
   const T=S.t, L=S.l;
   if(modal.dataset.kind==="menu"&&modal.contains(el)&&a!=="close"){modal.hidden=true;modal.innerHTML="";modal.dataset.kind=""}
@@ -972,17 +1102,6 @@ document.addEventListener("click",ev=>{
     case "noop": break;
     case "menu": openModal(menuHTML(),"menu"); break;
     case "pick": ui.pick=el.dataset.g; draft=makeDraft(ui.pick); SFX.tap(); render(); scrollTo(0,0); break;
-    case "seat": {
-      const who=el.dataset.who, keys=slotKeys(draft);
-      const at=keys.find(k=>getSlot(draft,k).trim().toLowerCase()===who.toLowerCase());
-      if(at){ setSlot(draft,at,""); draft.slot=at; }
-      else{
-        const k=(draft.slot&&keys.includes(draft.slot))?draft.slot:(keys.find(k2=>!getSlot(draft,k2).trim())||keys[keys.length-1]);
-        setSlot(draft,k,who);
-        draft.slot=keys.find(k2=>!getSlot(draft,k2).trim())||null;
-      }
-      SFX.tap(); render(); break;
-    }
     case "shuffle": shuffleDraft(); SFX.tap(); render(); break;
     case "rtab": P.rtab=el.dataset.v2; savePrefs(); SFX.tap(); render(); scrollTo(0,0); break;
     case "haptics": P.haptics=!P.haptics; savePrefs(); hap(30); break;
@@ -991,14 +1110,39 @@ document.addEventListener("click",ev=>{
     case "ddice": { let n; do{n=pick(TEAM_NAMES)}while(n===draft.teams[1-v]||n===draft.teams[v]); draft.teams[v]=n; SFX.tap(); render(); break; }
     case "deal": startGame(); break;
     case "continue": ui={screen:"game",pick:null}; draft=null; SFX.tap(); render(); break;
-    case "hall": ui={screen:"hall",pick:null,back:ui.screen==="game"?"game":"start"}; draft=null; render(); break;
-    case "hall-back": ui={screen:ui.back==="game"?"game":"start",pick:null}; render(); break;
+    case "hall": go("hall"); break;
+    case "hall-back": case "back": { const prev=ui.prev; ui=prev&&prev.screen?{...prev}:{screen:"start",pick:null}; render(); scrollTo(0,0); break; }
+    case "players": closeSheet(); go("players"); break;
+    case "profile": closeSheet(); go("player",{key:el.dataset.key}); break;
+    case "mystats": go("player",{key:P.me}); break;
+    case "whoami": openModal(whoamiHTML(),"whoami"); break;
+    case "setme": setMe(el.dataset.pid); if(modal.dataset.kind==="whoami") closeSheet(); SFX.tap(); render(); break;
+    case "notme": P.askedMe=true; savePrefs(); closeSheet(); break;
+    case "pickseat": ui.pickK=el.dataset.k; openModal(pickerHTML(ui.pickK),"picker"); break;
+    case "choose": {
+      const k=el.dataset.k, pid=el.dataset.pid, cur=getSlot(draft,k);
+      const at=slotKeys(draft).find(x=>x!==k&&getSlot(draft,x)===pid);
+      if(at) setSlot(draft,at,cur); // swap seats
+      setSlot(draft,k,pid); closeSheet(); SFX.tap(); render(); break;
+    }
+    case "clearseat": setSlot(draft,el.dataset.k,""); closeSheet(); render(); break;
+    case "hide": case "unhide": {
+      const pid=el.dataset.pid, hidden=a==="hide";
+      api("PATCH","/api/players/"+encodeURIComponent(pid),{hidden}).then(()=>{const pl=playerById(pid); if(pl){pl.hidden=hidden;saveRoster()} render()}).catch(e=>formError(el.closest(".pl-row"),e.message));
+      break;
+    }
+    case "logout":
+      fetch("/logout",{method:"POST",credentials:"same-origin"}).catch(()=>{}).finally(async()=>{
+        try{ if(window.caches){ for(const k of await caches.keys()) if(k.startsWith("wara2-")) await caches.delete(k); } }catch(e){}
+        toLogin();
+      });
+      break;
     case "sound": P.sound=!P.sound; savePrefs(); render(); if(P.sound) SFX.point(); break;
     case "fullscreen": fullscreen(); break;
     case "screen": openModal(screenHTML(),"screen"); break;
     case "mode": setMode(el.dataset.val); break;
     case "settings": openModal(settingsHTML(),"settings"); break;
-    case "close": if(modal.dataset.kind!=="pin") closeModal(); break;
+    case "close": closeModal(); break;
     case "set": setSetting(el.dataset.key,el.dataset.val); break;
     case "hview": P.hview=el.dataset.v2; savePrefs(); render(); break;
     case "reset-tallies":
@@ -1044,33 +1188,28 @@ document.addEventListener("input",ev=>{
   if(dn&&draft){
     const p=dn.split("-");
     if(p[0]==="t") draft.teams[Number(p[1])]=ev.target.value;
-    else if(p[0]==="tp") draft.players[Number(p[1])][Number(p[2])]=ev.target.value;
-    else if(p[0]==="l") draft.players[Number(p[1])]=ev.target.value;
     return;
   }
   const n=ev.target.dataset&&ev.target.dataset.name; if(!n) return;
   const parts=n.split("-");
   if(parts[0]==="t") S.t.teams[Number(parts[1])]=ev.target.value;
-  else if(parts[0]==="tp") S.t.players[Number(parts[1])][Number(parts[2])]=ev.target.value;
-  else if(parts[0]==="l") S.l.players[Number(parts[1])]=ev.target.value;
   save();
 });
-document.addEventListener("focusin",ev=>{
-  const dn=ev.target.dataset&&ev.target.dataset.dname;
-  if(!dn||!draft||dn.startsWith("t-")) return;
-  draft.slot=dn;
-  document.querySelectorAll("input.slot-on").forEach(i=>i.classList.remove("slot-on"));
-  ev.target.classList.add("slot-on");
-});
-document.addEventListener("change",ev=>{
-  if(ev.target.dataset&&ev.target.dataset.dname&&draft&&!ev.target.dataset.dname.startsWith("t-")) {
-    // refresh the name chips so a typed name shows as seated
-    const r=document.querySelector(".roster"); if(r) r.outerHTML=rosterHTML(draft);
+document.addEventListener("change",async ev=>{
+  const el=ev.target;
+  if(el.classList&&el.classList.contains("pl-name")){
+    const pl=playerById(el.dataset.pid); if(!pl) return;
+    const name=el.value.trim(); if(!name||name===pl.name){ el.value=pl.name; return; }
+    try{ const {status,data}=await api("PATCH","/api/players/"+encodeURIComponent(pl.id),{name});
+      if(status>=400) throw new Error(data&&data.error||"Couldn't rename");
+      pl.name=data.name; saveRoster(); SFX.tap(); render();
+    }catch(e){ el.value=pl.name; formError(el.closest(".pl-row"),e.message); }
+    return;
   }
   if(ev.target.dataset&&ev.target.dataset.name&&modal.hidden) render();
 });
 document.addEventListener("keydown",ev=>{
-  if(ev.key==="Escape"&&!modal.hidden){ if(modal.dataset.kind!=="pin") closeModal(); return; }
+  if(ev.key==="Escape"&&!modal.hidden){ closeModal(); return; }
   if(ev.target.matches("input")){ if(ev.key==="Enter") ev.target.blur(); return; }
   const k=ev.key.toLowerCase();
   if(k==="f") fullscreen();
@@ -1082,7 +1221,7 @@ addEventListener("hashchange",render);
 let rz=null; addEventListener("resize",()=>{clearTimeout(rz);rz=setTimeout(()=>{if(P.hview==="chart")drawChart()},150)});
 
 /* ---------- Boot ---------- */
-loadPrefs(); loadLocalArchive();
+loadPrefs(); loadLocalArchive(); loadRoster();
 S=merge(loadLocal());
 if(mode()==="tv"&&inProgress()) ui={screen:"game",pick:null};
 render();

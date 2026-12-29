@@ -15,7 +15,8 @@ services:
       # Use "3100:8080" instead if you want to hit it directly by IP.
       - "127.0.0.1:3100:8080"
     environment:
-      APP_PIN: ${APP_PIN:-}
+      APP_PASSWORD: ${APP_PASSWORD:?Set APP_PASSWORD in .env (see .env.example)}
+      SEED_PLAYERS: ${SEED_PLAYERS:-}
       LOG_REQUESTS: ${LOG_REQUESTS:-0}
     volumes:
       - wara2-uat-data:/data

@@ -1,6 +1,6 @@
-// Wara2 server: serves the app, stores the live game and finished games,
-// and pushes changes to every open screen with Server-Sent Events.
-// No dependencies; needs Node 20+.
+// Wara2 server: serves the app behind a password, stores the player list, the
+// live game and finished games, and pushes changes to every open screen with
+// Server-Sent Events. No dependencies; needs Node 20+.
 
 import http from "node:http";
 import fs from "node:fs";
@@ -14,21 +14,29 @@ const PUBLIC_DIR = path.join(ROOT, "public");
 const PORT = Number(process.env.PORT || 8080);
 const HOST = process.env.HOST || "0.0.0.0";
 const DATA_DIR = path.resolve(process.env.DATA_DIR || path.join(ROOT, "data"));
-const APP_PIN = (process.env.APP_PIN || "").trim();
+const APP_PASSWORD = process.env.APP_PASSWORD || "";
+const SEED_PLAYERS = (process.env.SEED_PLAYERS || "").split(",").map((s) => s.trim()).filter(Boolean);
 const LOG_REQUESTS = process.env.LOG_REQUESTS === "1";
 
 const MAX_BODY = 1024 * 1024; // 1 MiB
 const MAX_ARCHIVE = 5000;
+const MAX_PLAYERS = 200;
 const HEARTBEAT_MS = 20000;
-const ID_RE = /^[A-Za-z0-9_-]{4,64}$/;
+const SESSION_DAYS = 180;
+const COOKIE = "wara2_session";
+const ID_RE = /^[A-Za-z0-9_-]{2,64}$/;
 
 const STATE_FILE = path.join(DATA_DIR, "state.json");
 const ARCHIVE_FILE = path.join(DATA_DIR, "archive.json");
+const PLAYERS_FILE = path.join(DATA_DIR, "players.json");
+const SECRET_FILE = path.join(DATA_DIR, "session-secret");
 
 /* ---------- Storage ---------- */
 
 let live = { rev: 0, state: null }; // state: the whole shared game object from the app
 let archive = {}; // id -> finished game record
+let players = []; // [{ id, name, hidden, createdAt }]
+let sessionKey = null;
 
 function readJson(file, fallback) {
   try {
@@ -39,6 +47,9 @@ function readJson(file, fallback) {
   }
 }
 
+const newPlayerId = () => "p_" + crypto.randomBytes(6).toString("base64url");
+const cleanName = (s) => String(s || "").replace(/\s+/g, " ").trim().slice(0, 24);
+
 function loadData() {
   fs.mkdirSync(DATA_DIR, { recursive: true });
   const s = readJson(STATE_FILE, null);
@@ -47,6 +58,31 @@ function loadData() {
   }
   const a = readJson(ARCHIVE_FILE, {});
   if (a && typeof a === "object" && !Array.isArray(a)) archive = a;
+  const p = readJson(PLAYERS_FILE, null);
+  if (Array.isArray(p)) {
+    players = p;
+  } else if (SEED_PLAYERS.length) {
+    // First start: create the players listed in SEED_PLAYERS.
+    const seen = new Set();
+    for (const raw of SEED_PLAYERS) {
+      const name = cleanName(raw);
+      if (!name || seen.has(name.toLowerCase())) continue;
+      seen.add(name.toLowerCase());
+      players.push({ id: newPlayerId(), name, hidden: false, createdAt: Date.now() });
+    }
+    persist(PLAYERS_FILE, players);
+  }
+
+  // Session cookies are signed with a random secret kept in the data folder,
+  // mixed with the password so changing APP_PASSWORD signs everyone out.
+  let secret;
+  try {
+    secret = fs.readFileSync(SECRET_FILE, "utf8").trim();
+  } catch {
+    secret = crypto.randomBytes(32).toString("hex");
+    fs.writeFileSync(SECRET_FILE, secret, { mode: 0o600 });
+  }
+  sessionKey = crypto.createHmac("sha256", secret).update("pw:" + APP_PASSWORD).digest();
 }
 
 // Writes go one at a time, each to a temp file that is then renamed over the
@@ -64,16 +100,157 @@ function persist(file, data) {
   return writeChain;
 }
 
+/* ---------- Password and sessions ---------- */
+
+function parseCookies(req) {
+  const out = {};
+  for (const part of String(req.headers.cookie || "").split(";")) {
+    const i = part.indexOf("=");
+    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+  }
+  return out;
+}
+
+function sign(payload) {
+  return crypto.createHmac("sha256", sessionKey).update(payload).digest("base64url");
+}
+
+function makeSession() {
+  const payload = Buffer.from(JSON.stringify({ v: 1, exp: Date.now() + SESSION_DAYS * 864e5 })).toString("base64url");
+  return `${payload}.${sign(payload)}`;
+}
+
+function sessionOk(req) {
+  if (!APP_PASSWORD) return true;
+  const token = parseCookies(req)[COOKIE];
+  if (!token) return false;
+  const [payload, mac] = token.split(".");
+  if (!payload || !mac) return false;
+  const want = Buffer.from(sign(payload));
+  const got = Buffer.from(mac);
+  if (want.length !== got.length || !crypto.timingSafeEqual(want, got)) return false;
+  try {
+    return JSON.parse(Buffer.from(payload, "base64url").toString()).exp > Date.now();
+  } catch {
+    return false;
+  }
+}
+
+function passwordOk(given) {
+  const a = crypto.createHash("sha256").update(String(given || "")).digest();
+  const b = crypto.createHash("sha256").update(APP_PASSWORD).digest();
+  return crypto.timingSafeEqual(a, b);
+}
+
+const isHttps = (req) => String(req.headers["x-forwarded-proto"] || "").split(",")[0].trim() === "https";
+
+function sessionCookie(req, value, maxAgeSec) {
+  return [
+    `${COOKIE}=${value}`,
+    "Path=/",
+    "HttpOnly",
+    "SameSite=Lax",
+    `Max-Age=${maxAgeSec}`,
+    isHttps(req) ? "Secure" : "",
+  ].filter(Boolean).join("; ");
+}
+
+// Login attempts: at most 10 failures per address per 15 minutes.
+const attempts = new Map();
+function clientIp(req) {
+  return String(req.headers["x-forwarded-for"] || "").split(",")[0].trim() || req.socket.remoteAddress || "?";
+}
+function tooManyAttempts(ip) {
+  const a = attempts.get(ip);
+  if (!a || a.until < Date.now()) return false;
+  return a.count >= 10;
+}
+function noteFailure(ip) {
+  const a = attempts.get(ip);
+  if (!a || a.until < Date.now()) attempts.set(ip, { count: 1, until: Date.now() + 15 * 60e3 });
+  else a.count++;
+}
+setInterval(() => {
+  const now = Date.now();
+  for (const [ip, a] of attempts) if (a.until < now) attempts.delete(ip);
+}, 60e3).unref();
+
+const LOGIN_PAGE = (error) => `<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
+<meta name="theme-color" content="#0c2225"><meta name="color-scheme" content="dark">
+<meta name="apple-mobile-web-app-capable" content="yes"><meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+<link rel="manifest" href="/manifest.webmanifest"><link rel="icon" href="/icons/icon-192.png"><link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
+<title>Wara2 · Sign in</title>
+<style>
+*{box-sizing:border-box}html,body{height:100%;margin:0}
+body{background:#0c2225;color:#f6ead1;font:600 17px/1.4 "Trebuchet MS",system-ui,sans-serif;display:grid;place-items:center;padding:24px max(24px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(24px,env(safe-area-inset-left))}
+main{width:min(380px,100%);display:flex;flex-direction:column;gap:18px}
+img{width:88px;height:88px;border-radius:22px}
+h1{margin:0;font:800 2.6rem/1 "Arial Black",Impact,system-ui,sans-serif;letter-spacing:.01em}
+h1 span{color:#f4b23e;font-size:.55em;margin-left:10px}
+p{margin:0;color:#a6c2bb}
+label{display:flex;flex-direction:column;gap:6px}
+input{font:600 1.15rem system-ui,sans-serif;padding:14px 16px;border-radius:14px;border:2px solid #2a5f66;background:#123338;color:#f6ead1;width:100%}
+input:focus{outline:3px solid #f4b23e;outline-offset:2px}
+button{font:800 1.3rem system-ui,sans-serif;background:#f4b23e;color:#0c2225;border:0;border-radius:14px;padding:16px;cursor:pointer;box-shadow:0 5px 0 #a8701a}
+button:active{transform:translateY(3px);box-shadow:0 2px 0 #a8701a}
+.err{background:rgba(255,96,71,.18);border:1px solid #ff6047;color:#ffd6cf;border-radius:12px;padding:10px 14px}
+</style></head><body><main>
+<img src="/icons/icon-192.png" alt="">
+<h1>Wara2 <span>ورق</span></h1>
+<p>Scores for Tarneeb and Likha. Enter the password to keep score.</p>
+${error ? `<div class="err" role="alert">${error}</div>` : ""}
+<form method="post" action="/login">
+<label>Password<input type="password" name="password" autocomplete="current-password" required autofocus></label>
+<div style="height:14px"></div>
+<button type="submit">Sign in</button>
+</form>
+</main></body></html>`;
+
+function readForm(req) {
+  return new Promise((resolve, reject) => {
+    let body = "";
+    req.on("data", (c) => {
+      body += c;
+      if (body.length > 4096) req.destroy();
+    });
+    req.on("end", () => resolve(new URLSearchParams(body)));
+    req.on("error", reject);
+  });
+}
+
+async function handleLogin(req, res) {
+  if (req.method === "GET") {
+    if (sessionOk(req)) return redirect(res, "/");
+    return html(res, 200, LOGIN_PAGE(""));
+  }
+  if (req.method !== "POST") return json(res, 405, { error: "Method not allowed" });
+  const ip = clientIp(req);
+  if (tooManyAttempts(ip)) {
+    return html(res, 429, LOGIN_PAGE("Too many wrong tries. Wait 15 minutes and try again."));
+  }
+  const form = await readForm(req);
+  if (APP_PASSWORD && passwordOk(form.get("password"))) {
+    attempts.delete(ip);
+    res.setHeader("Set-Cookie", sessionCookie(req, makeSession(), SESSION_DAYS * 86400));
+    return redirect(res, "/");
+  }
+  noteFailure(ip);
+  await new Promise((r) => setTimeout(r, 500)); // slows down guessing
+  return html(res, 401, LOGIN_PAGE("That password didn't work."));
+}
+
 /* ---------- Live updates (SSE) ---------- */
 
-const clients = new Set();
+const clients = new Map(); // res -> player id this screen picked as "me" (or "")
 
 function sendEvent(res, event, data) {
   res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 }
 
 function broadcast(event, data) {
-  for (const res of clients) {
+  for (const res of clients.keys()) {
     try {
       sendEvent(res, event, data);
     } catch {
@@ -82,8 +259,10 @@ function broadcast(event, data) {
   }
 }
 
+const presence = () => ({ ids: [...new Set([...clients.values()].filter(Boolean))] });
+
 setInterval(() => {
-  for (const res of clients) {
+  for (const res of clients.keys()) {
     try {
       res.write(`: ping\n\n`);
     } catch {
@@ -127,6 +306,16 @@ function json(res, status, data) {
   res.end(body);
 }
 
+function html(res, status, body) {
+  res.writeHead(status, { "Content-Type": "text/html; charset=utf-8", "Cache-Control": "no-store" });
+  res.end(body);
+}
+
+function redirect(res, to) {
+  res.writeHead(303, { Location: to, "Cache-Control": "no-store" });
+  res.end();
+}
+
 function readBody(req) {
   return new Promise((resolve, reject) => {
     let size = 0;
@@ -152,12 +341,16 @@ function readBody(req) {
   });
 }
 
-function pinOk(req, url) {
-  if (!APP_PIN) return true;
-  const given = String(req.headers["x-pin"] || url.searchParams.get("pin") || "");
-  const a = crypto.createHash("sha256").update(given).digest();
-  const b = crypto.createHash("sha256").update(APP_PIN).digest();
-  return crypto.timingSafeEqual(a, b);
+// Writes must come from this site's own pages: a cross-site form or script
+// can't change scores even if someone is signed in.
+function sameOrigin(req) {
+  const origin = req.headers.origin;
+  if (!origin) return true; // same-origin fetches from older browsers, curl, tests
+  try {
+    return new URL(origin).host === req.headers.host;
+  } catch {
+    return false;
+  }
 }
 
 const isObj = (v) => v && typeof v === "object" && !Array.isArray(v);
@@ -172,12 +365,9 @@ async function handleApi(req, res, url) {
   const p = url.pathname;
 
   if (p === "/api/health") return json(res, 200, { ok: true, uptime: Math.round(process.uptime()) });
-  if (p === "/api/config") return json(res, 200, { pinRequired: Boolean(APP_PIN) });
-
-  if (!pinOk(req, url)) {
-    await new Promise((r) => setTimeout(r, 400)); // slows down guessing
-    return json(res, 401, { error: "Wrong or missing PIN" });
-  }
+  if (!sessionOk(req)) return json(res, 401, { error: "Sign in first", login: "/login" });
+  if (p === "/api/config") return json(res, 200, { auth: Boolean(APP_PASSWORD) });
+  if (req.method !== "GET" && !sameOrigin(req)) return json(res, 403, { error: "Cross-site request blocked" });
 
   if (p === "/api/events" && req.method === "GET") {
     res.writeHead(200, {
@@ -187,9 +377,15 @@ async function handleApi(req, res, url) {
       "X-Accel-Buffering": "no",
     });
     res.write("retry: 3000\n\n");
+    const me = String(url.searchParams.get("me") || "");
+    clients.set(res, ID_RE.test(me) ? me : "");
+    sendEvent(res, "players", players);
     sendEvent(res, "state", live);
-    clients.add(res);
-    req.on("close", () => clients.delete(res));
+    broadcast("presence", presence());
+    req.on("close", () => {
+      clients.delete(res);
+      broadcast("presence", presence());
+    });
     return;
   }
 
@@ -208,6 +404,48 @@ async function handleApi(req, res, url) {
       broadcast("state", live);
       return json(res, 200, { rev });
     }
+  }
+
+  if (p === "/api/players") {
+    if (req.method === "GET") return json(res, 200, players);
+    if (req.method === "POST") {
+      const name = cleanName((await readBody(req)).name);
+      if (!name) return json(res, 400, { error: "Give the player a name" });
+      const existing = players.find((x) => x.name.toLowerCase() === name.toLowerCase());
+      if (existing) {
+        if (existing.hidden) {
+          existing.hidden = false;
+          await persist(PLAYERS_FILE, players);
+          broadcast("players", players);
+        }
+        return json(res, 200, existing);
+      }
+      if (players.length >= MAX_PLAYERS) return json(res, 507, { error: "Player list is full" });
+      const player = { id: newPlayerId(), name, hidden: false, createdAt: Date.now() };
+      players.push(player);
+      await persist(PLAYERS_FILE, players);
+      broadcast("players", players);
+      return json(res, 201, player);
+    }
+  }
+
+  const pm = p.match(/^\/api\/players\/([^/]+)$/);
+  if (pm && req.method === "PATCH") {
+    const player = players.find((x) => x.id === decodeURIComponent(pm[1]));
+    if (!player) return json(res, 404, { error: "No such player" });
+    const body = await readBody(req);
+    if (body.name !== undefined) {
+      const name = cleanName(body.name);
+      if (!name) return json(res, 400, { error: "Give the player a name" });
+      if (players.some((x) => x !== player && x.name.toLowerCase() === name.toLowerCase())) {
+        return json(res, 409, { error: `There's already a player called ${name}` });
+      }
+      player.name = name;
+    }
+    if (body.hidden !== undefined) player.hidden = Boolean(body.hidden);
+    await persist(PLAYERS_FILE, players);
+    broadcast("players", players);
+    return json(res, 200, player);
   }
 
   if (p === "/api/archive") {
@@ -262,8 +500,19 @@ const TYPES = {
   ".txt": "text/plain; charset=utf-8",
 };
 
+// Needed before sign-in: the install manifest and icons (browsers fetch them
+// without cookies) and the login page's own logo.
+const PUBLIC_PATHS = new Set(["/manifest.webmanifest", "/robots.txt", "/favicon.ico"]);
+const isPublicFile = (p) => PUBLIC_PATHS.has(p) || p.startsWith("/icons/");
+
 async function serveStatic(req, res, url) {
   let rel = decodeURIComponent(url.pathname);
+  if (!isPublicFile(rel) && !sessionOk(req)) {
+    // Pages go to the login screen; anything else just gets refused.
+    if (!path.extname(rel) || rel.endsWith(".html")) return redirect(res, "/login");
+    res.writeHead(401, { "Content-Type": "text/plain", "Cache-Control": "no-store" }).end("Sign in first");
+    return;
+  }
   if (rel.endsWith("/")) rel += "index.html";
   let file = path.resolve(PUBLIC_DIR, "." + rel);
   if (!file.startsWith(PUBLIC_DIR + path.sep)) {
@@ -287,7 +536,8 @@ async function serveStatic(req, res, url) {
   const headers = {
     "Content-Type": TYPES[path.extname(file)] || "application/octet-stream",
     // Files are not fingerprinted, so browsers re-check them; unchanged files answer 304.
-    "Cache-Control": "no-cache",
+    // "private" keeps shared caches from storing pages that sit behind the password.
+    "Cache-Control": isPublicFile(rel) ? "no-cache" : "private, no-cache",
     ETag: etag,
   };
   if (path.basename(file) === "sw.js") headers["Service-Worker-Allowed"] = "/";
@@ -307,8 +557,15 @@ const server = http.createServer(async (req, res) => {
   const started = Date.now();
   const url = new URL(req.url, "http://localhost");
   securityHeaders(res);
+  if (LOG_REQUESTS && url.pathname !== "/api/events") {
+    res.on("finish", () => console.log(`${req.method} ${url.pathname} ${res.statusCode} ${Date.now() - started}ms`));
+  }
   try {
-    if (url.pathname.startsWith("/api/")) await handleApi(req, res, url);
+    if (url.pathname === "/login") await handleLogin(req, res);
+    else if (url.pathname === "/logout" && req.method === "POST") {
+      res.setHeader("Set-Cookie", sessionCookie(req, "", 0));
+      redirect(res, "/login");
+    } else if (url.pathname.startsWith("/api/")) await handleApi(req, res, url);
     else if (req.method === "GET" || req.method === "HEAD") await serveStatic(req, res, url);
     else json(res, 405, { error: "Method not allowed" });
   } catch (err) {
@@ -316,18 +573,12 @@ const server = http.createServer(async (req, res) => {
     if (status === 500) console.error(`[wara2] ${req.method} ${url.pathname}: ${err.stack || err}`);
     if (!res.headersSent) json(res, status, { error: status === 500 ? "Server error" : err.message });
     else res.end();
-  } finally {
-    if (LOG_REQUESTS && url.pathname !== "/api/events") {
-      res.on("finish", () =>
-        console.log(`${req.method} ${url.pathname} ${res.statusCode} ${Date.now() - started}ms`)
-      );
-    }
   }
 });
 
 function shutdown(signal) {
   console.log(`[wara2] ${signal}, shutting down`);
-  for (const res of clients) res.end();
+  for (const res of clients.keys()) res.end();
   server.close(() => writeChain.finally(() => process.exit(0)));
   setTimeout(() => process.exit(0), 5000).unref();
 }
@@ -335,8 +586,11 @@ process.on("SIGTERM", () => shutdown("SIGTERM"));
 process.on("SIGINT", () => shutdown("SIGINT"));
 
 loadData();
+if (!APP_PASSWORD) {
+  console.warn("[wara2] APP_PASSWORD is not set: anyone who can reach this server can use it.");
+}
 server.listen(PORT, HOST, () => {
   console.log(
-    `[wara2] listening on http://${HOST}:${PORT} (data: ${DATA_DIR}, pin: ${APP_PIN ? "on" : "off"})`
+    `[wara2] listening on http://${HOST}:${PORT} (data: ${DATA_DIR}, password: ${APP_PASSWORD ? "on" : "OFF"}, players: ${players.length})`
   );
 });

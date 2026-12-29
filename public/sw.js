@@ -1,7 +1,7 @@
 // Wara2 service worker: lets the app open with no connection.
 // The app shell is fetched from the network first (so a deploy shows up on the
 // next load) and falls back to the cached copy offline. /api is never cached.
-const CACHE = "wara2-shell-v1";
+const CACHE = "wara2-shell-v2";
 const SHELL = ["/", "/index.html", "/app.css", "/app.js", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png"];
 
 self.addEventListener("install", (e) => {
@@ -38,7 +38,8 @@ self.addEventListener("fetch", (e) => {
   e.respondWith(
     fetch(req)
       .then((res) => {
-        if (res.ok) {
+        // never cache the login page a signed-out visit gets redirected to
+        if (res.ok && !res.redirected && !url.pathname.startsWith("/login")) {
           const copy = res.clone(); // clone now, before the page reads the body
           caches.open(CACHE).then((c) => c.put(req, copy));
         }

@@ -2,11 +2,13 @@
 
 Scoreboard for Tarneeb and Likha nights. The board goes up on the TV, and your phone is the remote.
 
+- **Behind a password:** one shared password for your crew. Each device signs in once.
+- **Players, not names:** pick everyone from one shared list when you set up a game. Stats follow each person, whoever they partner with: wins, bids made, sets, kaboots, best partner, Queens eaten. Each phone says who's holding it, for My stats.
 - **Tarneeb:** two teams of two, bids 7 to 13. Pick the team and the tricks they took. Add the bid only when they got set.
 - **Likha:** four seats around a table, the Queen of ♠ and 10♦ (with doubling), hearts counted with a "rest" button, lowest score wins.
 - **Phone as the remote:** open the same address on the laptop plugged into the TV and on your phones. Every round shows up on every screen right away.
 - **Made for phones:** installs to the Home Screen and opens full screen. It keeps the screen awake during a game, vibrates on Android, works offline, and catches up when it's back online.
-- **Players remembered:** names from earlier games show up as chips. Tap to seat people, or shuffle teams.
+- **Seat picker:** tap a seat and pick from the list (people with the app open show first), or shuffle teams.
 - **Hall of Shame:** all-time stats per person (sets, kaboots, Queens eaten, who owes the tea), a score chart and a shot clock for slow players.
 
 ## Run it locally
@@ -14,7 +16,7 @@ Scoreboard for Tarneeb and Likha nights. The board goes up on the TV, and your p
 Needs Node 20 or newer. There are no npm dependencies.
 
 ```bash
-npm start            # http://localhost:8080
+APP_PASSWORD=test SEED_PLAYERS="Sami,David,Elie,Rami" npm start   # http://localhost:8080
 npm test             # server tests
 ```
 
@@ -53,9 +55,11 @@ public/manifest.webmanifest, public/icons/   Install metadata and icons
 test/                Server tests (node --test)
 ```
 
+- `POST /login`, `POST /logout`: sign in with the password (sets a signed session cookie) and out.
+- `GET /api/players`, `POST /api/players`, `PATCH /api/players/:id`: the player list (add, rename, hide).
 - `GET /api/state`, `PUT /api/state`: the shared game. The newest revision wins. An older save gets `409` back with the current game.
-- `GET /api/events`: Server-Sent Events. It sends a `state` event on every change and an `archive` event when a game finishes.
+- `GET /api/events?me=<player id>`: Server-Sent Events: `state` on every change, `players` when the list changes, `archive` when a game finishes, `presence` for who has the app open.
 - `GET /api/archive`, `PUT /api/archive/:id`, `DELETE /api/archive/:id`, `DELETE /api/archive`: finished games.
-- `GET /api/health`, `GET /api/config`: open to anyone even when a PIN is set.
+- `GET /api/health`: the only API route that works without signing in.
 
 Each screen saves to its own storage first and then to the server, so a dropped connection never loses a round.

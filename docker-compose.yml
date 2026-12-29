@@ -13,7 +13,8 @@ services:
     ports:
       - "127.0.0.1:3100:8080"
     environment:
-      APP_PIN: ${APP_PIN:-}
+      APP_PASSWORD: ${APP_PASSWORD:?Set APP_PASSWORD in .env (see .env.example)}
+      SEED_PLAYERS: ${SEED_PLAYERS:-}
     volumes:
       - wara2-uat-data:/data
     restart: unless-stopped
@@ -24,7 +25,8 @@ services:
     ports:
       - "127.0.0.1:3101:8080"
     environment:
-      APP_PIN: ${APP_PIN:-}
+      APP_PASSWORD: ${APP_PASSWORD:?Set APP_PASSWORD in .env (see .env.example)}
+      SEED_PLAYERS: ${SEED_PLAYERS:-}
     volumes:
       - wara2-main-data:/data
     restart: unless-stopped

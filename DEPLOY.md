@@ -1,6 +1,6 @@
 # Deploy Wara2 (Docker)
 
-Run Wara2 in a Docker container on your own server, with Caddy in front for HTTPS.
+Run Wara2 in a Docker container on your own server, with Caddy in front for HTTPS. The whole app sits behind one shared password.
 
 ## Prerequisites
 
@@ -24,14 +24,15 @@ Ports **3100 / 3101** are chosen so this can sit alongside Waity Landing (**3080
 ```bash
 git clone git@github.com:<you>/wara2.git wara2-main
 cd wara2-main
-cp .env.example .env      # optional: set APP_PIN
+cp .env.example .env
+nano .env                 # set APP_PASSWORD (required) and SEED_PLAYERS (optional)
 ./deploy.sh main
 # → Main at http://localhost:3101
 ```
 
 Repeat with the `uat` branch in a `wara2-uat` folder and `./deploy.sh uat` if you want a test copy.
 
-[`deploy.sh`](deploy.sh) runs `git pull`, `docker compose … up -d --build`, waits up to 30 seconds for `/api/health` to answer (and prints the container logs if it doesn't), then prunes BuildKit cache older than 7 days (`168h`). Override the keep window with `DOCKER_BUILDER_PRUNE_UNTIL` (e.g. `72h`). Prune failures are ignored and must not fail the deploy.
+[`deploy.sh`](deploy.sh) stops with an error if `APP_PASSWORD` isn't set. Otherwise it runs `git pull`, `docker compose … up -d --build`, waits up to 30 seconds for `/api/health` to answer (and prints the container logs if it doesn't), then prunes BuildKit cache older than 7 days (`168h`). Override the keep window with `DOCKER_BUILDER_PRUNE_UNTIL` (e.g. `72h`). Prune failures are ignored and must not fail the deploy.
 
 The containers publish on `127.0.0.1` only, so the app is reachable from the server itself and through Caddy, not by raw IP. To hit it directly by IP while testing, change `"127.0.0.1:3101:8080"` to `"3101:8080"` in the compose file (and open the port in the Oracle security list).
 
@@ -81,24 +82,39 @@ If your other sites already work over HTTPS on this server, this is done.
 
 ---
 
-## PIN
+## Password
 
-By default anyone with the link can keep score. To lock it, set a PIN in `.env` next to `deploy.sh`:
+Everything, including the app page itself, needs the password from `APP_PASSWORD`. Only the health check, the icons and the install manifest load without it.
 
-```bash
-APP_PIN=2580
-```
+- Each phone, laptop or TV signs in once and stays signed in for 180 days. A phone that installed the app to its Home Screen signs in once inside the installed app too (iOS keeps it separate from Safari).
+- Sign-in sets an `HttpOnly`, `SameSite=Lax` cookie, marked `Secure` behind HTTPS. It's signed with a random secret the server creates in its data volume (`session-secret`) on first start.
+- Wrong passwords are slowed down, and after 10 misses from the same address that address waits 15 minutes.
+- Writes from other websites are refused, even for someone who is signed in.
+- **Changing `APP_PASSWORD` signs every device out.** Edit `.env`, then `./deploy.sh main` or `docker compose -f docker-compose.main.yml up -d`.
+- Anyone can sign themselves out under Menu > Sign out on this device.
 
-then `./deploy.sh main` (or `docker compose -f docker-compose.main.yml up -d`). Each phone, laptop or TV asks for the PIN once and remembers it. The app page itself still loads without it; only the scores and stats need it.
+Pick something easy to type on a phone but hard to guess: three or four random words with a number works well. Share it with your friends in person or in your group chat, not in the repo. `.env` is in `.gitignore`.
+
+---
+
+## Players
+
+The app keeps one list of everyone who plays. Seats are picked from that list at the start of each game, so stats and history follow each person no matter who they partner with.
+
+- `SEED_PLAYERS="Sami,David,Elie,Rami"` in `.env` fills the list the very first time the server starts. After that the variable is ignored.
+- Add people from any seat picker or Menu > Players. Rename them there too; their history keeps up. Hiding someone takes them out of the pickers but keeps their stats.
+- Each phone asks "Who are you?" once, which turns on My stats and shows you as online in the seat picker.
 
 ---
 
 ## Data and backups
 
-Everything lives in two JSON files in the container's `/data` folder, kept in the named volume (`wara2-main-data`):
+Everything lives in the container's `/data` folder, kept in the named volume (`wara2-main-data`):
 
-- `state.json`: the game in progress, names and rules
-- `archive.json`: every finished game, which the Hall of Shame is built from
+- `players.json`: the player list
+- `state.json`: the game in progress, team names and rules
+- `archive.json`: every finished game, which the Hall of Shame and player stats are built from
+- `session-secret`: signs the sign-in cookies (delete it to sign everyone out)
 
 Rebuilding or redeploying keeps the volume. `docker compose down -v` deletes it, so don't add `-v`.
 
@@ -134,7 +150,8 @@ Push to the branch, then on the server `./deploy.sh main` from the main folder. 
 
 | Variable       | Default | What it does |
 |----------------|---------|--------------|
-| `APP_PIN`      | empty   | PIN for the API. Empty means no PIN. |
+| `APP_PASSWORD` | none, required | The shared password. Changing it signs everyone out. |
+| `SEED_PLAYERS` | empty   | Comma-separated names to start the player list with, first start only. |
 | `LOG_REQUESTS` | `0`     | `1` logs every request to the container output. |
 | `PORT`         | `8080`  | Port inside the container. Leave it; change the host port in the compose file. |
 | `DATA_DIR`     | `/data` | Where the JSON files go inside the container. |

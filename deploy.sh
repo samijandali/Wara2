@@ -6,7 +6,8 @@
 #   ./deploy.sh main   # docker-compose.main.yml → port 3101
 #
 # Env (or put them in .env next to this script, see .env.example):
-#   APP_PIN                     Optional PIN everyone enters once per device
+#   APP_PASSWORD                Required. The password everyone signs in with
+#   SEED_PLAYERS                Optional, first start only: "Sami,David,Elie"
 #   DOCKER_BUILDER_PRUNE_UNTIL  Keep BuildKit cache newer than this (default: 168h)
 
 set -euo pipefail
@@ -36,6 +37,11 @@ esac
 
 if [[ ! -f "$COMPOSE_FILE" ]]; then
   echo "error: $COMPOSE_FILE not found in $ROOT" >&2
+  exit 1
+fi
+
+if [[ -z "${APP_PASSWORD:-}" ]] && ! grep -Eq '^APP_PASSWORD=.+' .env 2>/dev/null; then
+  echo "error: set APP_PASSWORD in $ROOT/.env first (cp .env.example .env)" >&2
   exit 1
 fi
 
