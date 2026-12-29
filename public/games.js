@@ -15,7 +15,7 @@ const GAMES={
     fields:(e,ed)=>tFields(e,ed),view:()=>tarneebView(),
     names:()=>[tname(0),tname(1)],col:i=>PCOL[i],who:()=>[0,1].flatMap(i=>[tplayer(i,0),tplayer(i,1)]).filter(Boolean),
     kind:r=>r.tr<r.bid?"set":r.tr===13?"kaboot":"point",
-    winText:o=>{ const t=tTotals(); return {title:tname(o.w)+" wins",sub:tpair(o.w)+(tpair(o.w)?" · ":"")+t[o.w]+" to "+t[1-o.w]}; },
+    winText:o=>{ const t=tTotals(); return {title:tname(o.w)+" wins",sub:tpair(o.w)+(tpair(o.w)?" · ":"")+fmt(t[o.w])+" to "+fmt(t[1-o.w])}; },
     record:(G,over)=>({teams:[tname(0),tname(1)],players:G.players.map(p=>p.map(nameOf)),w:over.w}),
     sides:o=>({win:[o.w],lose:[]}),
     series:()=>({target:S.t.s.target,label:"wins at",list:[0,1].map(i=>({name:tname(i),c:PCOL[i],pts:runOf(S.t.rounds.map(r=>r.d[i]))}))})},

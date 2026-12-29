@@ -55,7 +55,13 @@ function readJson(file, fallback) {
   try {
     return JSON.parse(fs.readFileSync(file, "utf8"));
   } catch (err) {
-    if (err.code !== "ENOENT") console.error(`[wara2] could not read ${file}: ${err.message}`);
+    if (err.code !== "ENOENT") {
+      console.error(`[wara2] could not read ${file}: ${err.message}`);
+      // keep it: the next save would write over whatever could still be rescued
+      try {
+        fs.copyFileSync(file, `${file}.unreadable-${Date.now()}`);
+      } catch {}
+    }
     return fallback;
   }
 }
@@ -105,14 +111,14 @@ function loadData() {
 }
 
 // Writes go one at a time, each to a temp file that is then renamed over the
-// real one, so a crash mid-write never leaves a half-written file.
+// real one, so a crash or power cut mid-write never leaves a half-written file.
 let writeChain = Promise.resolve();
 function persist(file, data) {
   const body = JSON.stringify(data);
   writeChain = writeChain
     .then(async () => {
       const tmp = `${file}.${process.pid}.tmp`;
-      await fsp.writeFile(tmp, body);
+      await fsp.writeFile(tmp, body, { flush: true });
       await fsp.rename(tmp, file);
     })
     .catch((err) => console.error(`[wara2] write failed for ${file}: ${err.message}`));
@@ -125,7 +131,7 @@ function parseCookies(req) {
   const out = {};
   for (const part of String(req.headers.cookie || "").split(";")) {
     const i = part.indexOf("=");
-    if (i > 0) out[part.slice(0, i).trim()] = decodeURIComponent(part.slice(i + 1).trim());
+    if (i > 0) out[part.slice(0, i).trim()] = part.slice(i + 1).trim();
   }
   return out;
 }
@@ -207,6 +213,7 @@ function safeNext(value) {
 }
 const escAttr = (v) => v.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
 
+// The form has no action, so it posts to the address it's on and keeps #tv or #remote.
 const LOGIN_PAGE = (error, next = "/") => `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
@@ -234,7 +241,7 @@ button:active{background:#e3d5b8}
 <h1>Wara2 <span>ورق</span></h1>
 <p>Scores for Tarneeb, Likha, 400 and Trix.</p>
 ${error ? `<div class="err" role="alert">${error}</div>` : ""}
-<form method="post" action="/login"><input type="hidden" name="next" value="${escAttr(next)}">
+<form method="post"><input type="hidden" name="next" value="${escAttr(next)}">
 <label>Password<input type="password" name="password" autocomplete="current-password" required autofocus></label>
 <button type="submit">Sign in</button>
 </form>
@@ -685,8 +692,13 @@ async function serveStatic(req, res, url) {
 
 const server = http.createServer(async (req, res) => {
   const started = Date.now();
-  const url = new URL(req.url, "http://localhost");
   securityHeaders(res);
+  let url;
+  try {
+    url = new URL(req.url, "http://localhost");
+  } catch {
+    return json(res, 400, { error: "Bad address" }); // "//" and the like, sent by bots
+  }
   if (LOG_REQUESTS && url.pathname !== "/api/events") {
     res.on("finish", () => console.log(`${req.method} ${url.pathname} ${res.statusCode} ${Date.now() - started}ms`));
   }
@@ -699,7 +711,7 @@ const server = http.createServer(async (req, res) => {
     else if (req.method === "GET" || req.method === "HEAD") await serveStatic(req, res, url);
     else json(res, 405, { error: "Method not allowed" });
   } catch (err) {
-    const status = err.status || 500;
+    const status = err.status || (err instanceof URIError ? 400 : 500);
     if (status === 500) console.error(`[wara2] ${req.method} ${url.pathname}: ${err.stack || err}`);
     if (!res.headersSent) json(res, status, { error: status === 500 ? "Server error" : err.message });
     else res.end();

@@ -1,7 +1,7 @@
 // Wara2 service worker: lets the app open with no connection.
 // The app shell is fetched from the network first (so a deploy shows up on the
 // next load) and falls back to the cached copy offline. /api is never cached.
-const CACHE = "wara2-shell-v8";
+const CACHE = "wara2-shell-v9";
 const SHELL = ["/", "/index.html", "/app.css", "/logic.js", "/games.js", "/event-logic.js", "/event-views.js", "/app.js", "/vendor/qrcode.js", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png",
   "/fonts/lalezar-latin.woff2", "/fonts/lalezar-arabic.woff2", ...[400, 600, 700, 800].flatMap((x) => [`/fonts/baloo-latin-${x}.woff2`, `/fonts/baloo-arabic-${x}.woff2`])];
 

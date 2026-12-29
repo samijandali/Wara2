@@ -98,7 +98,7 @@ Everything, including the app page itself, needs the password from `APP_PASSWORD
 - Wrong passwords are slowed down, and after 10 misses from the same address that address waits 15 minutes.
 - Writes from other websites are refused, even for someone who is signed in.
 - **Changing `APP_PASSWORD` signs every device out.** Edit `.env`, then `./deploy.sh main` or `docker compose -f docker-compose.main.yml up -d`.
-- Anyone can sign themselves out under Menu > Sign out on this device.
+- Anyone can sign themselves out under More > Sign out on this device.
 
 Pick something easy to type on a phone but hard to guess: three or four random words with a number works well. Share it with your friends in person or in your group chat, not in the repo. `.env` is in `.gitignore`.
 
@@ -109,7 +109,7 @@ Pick something easy to type on a phone but hard to guess: three or four random w
 The app keeps one list of everyone who plays. Seats are picked from that list at the start of each game, so stats and history follow each person no matter who they partner with.
 
 - `SEED_PLAYERS="Sami,David,Elie,Rami"` in `.env` fills the list the very first time the server starts. After that the variable is ignored.
-- Add people from any seat picker or Menu > Players. Rename them there too; their history keeps up. Hiding someone takes them out of the pickers but keeps their stats.
+- Add people from any seat picker or the Players tab. Rename them there too; their history keeps up. Hiding someone takes them out of the pickers but keeps their stats.
 - Each phone asks "Who are you?" once, which turns on My stats and shows you as online in the seat picker.
 
 ---
@@ -121,6 +121,7 @@ Everything lives in the container's `/data` folder, kept in the named volume (`w
 - `players.json`: the player list
 - `tables.json`: the game in progress at each table, team names and rules. The first start after updating from the single-table version copies `state.json` into it as Table 1 and leaves `state.json` alone
 - `archive.json`: every finished game, which the Hall of Shame and player stats are built from
+- `events.json`: tonight's game night and the tournaments
 - `session-secret`: signs the sign-in cookies (delete it to sign everyone out)
 
 Rebuilding or redeploying keeps the volume. `docker compose down -v` deletes it, so don't add `-v`.

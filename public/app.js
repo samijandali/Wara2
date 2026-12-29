@@ -1,5 +1,5 @@
 /* Shown under More, and by /api/health. Keep it the same as package.json. */
-const VERSION="2.4.0";
+const VERSION="2.4.1";
 
 /* ---------- Copy ---------- */
 const TEAM_NAMES=["Yalla Habibi FC","The Overbidders","Abu Kaboot & Sons","Team Inshallah","The Tarneeb Mafia","Za'atar Assassins","Teta's Favorites","Shawarma Superstars","Kaak Kings","Card Sharks of Beirut","Wallah Kenna Rab7anin","Team Ma Ba3ref","El Arguile Gang","Khalas Crew","Hummus Among Us","Allo? Kaboot?","Sare2in el Tricks","Set Again FC","Wara2 Ammo","Manou2che Mafia"];
@@ -149,7 +149,7 @@ function fireFx(fx){
   flash={g:fx.g,d:fx.d};
   if(ui.screen!=="game") return;
   if(fx.kind==="win"){
-    setTimeout(()=>showWin(fx.title,fx.sub,fx.miles),650);
+    setTimeout(()=>{ if(gameNow().over) showWin(fx.title,fx.sub,fx.miles); },650); // unless it was undone right away
   } else {
     if(fx.kind==="kaboot"){SFX.kaboot();confetti(60)}
     else if(fx.kind==="set") SFX.set();
@@ -670,7 +670,7 @@ function switchTable(id,fresh){
   render(); connectEvents(); scrollTo(0,0);
 }
 async function newTable(){
-  try{ const {data}=await api("POST","/api/tables",{}); closeSheet(); if(!TABLES.some(t=>t.id===data.id)) TABLES.push({...data,active:false,players:[],rounds:0}); switchTable(data.id,true); }
+  try{ const id=await openTable(); closeSheet(); switchTable(id,true); }
   catch(e){ openModal(`<h2>Couldn't open a table</h2><p class="hint">${esc(e.status?e.message:"The server didn't answer. Check your connection and try again.")}</p><div class="row end"><button class="go" data-action="close">Ok</button></div>`,"note"); }
 }
 
@@ -776,7 +776,8 @@ function moreView(){
 
 /* ---------- Night recap: a picture for the group chat ---------- */
 let recapFile=null, recapSeq=0;
-function recapNights(){ const m=new Map(); for(const a of archiveList()){const k=nightKey(a.at); m.set(k,(m.get(k)||[]).concat(a))} return [...m.entries()].sort((a,b)=>b[0].localeCompare(a[0])); }
+/* Finished games by night, newest first. The first version let people play without names; those have nobody to show. */
+function recapNights(){ const m=new Map(); for(const a of archiveList()){ if(!seatsOf(a).flat().some(x=>x.key)) continue; const k=nightKey(a.at); m.set(k,(m.get(k)||[]).concat(a))} return [...m.entries()].sort((a,b)=>b[0].localeCompare(a[0])); }
 const nightName=k=>keyDate(k).toLocaleDateString("en",{weekday:"long",month:"long",day:"numeric"});
 function recapView(){
   const nights=recapNights(), at=Math.max(0,nights.findIndex(n=>n[0]===ui.night));
@@ -852,7 +853,7 @@ function drawChart(){
   const w=Math.max(260,box.clientWidth), h=Math.max(120,box.clientHeight);
   const {list:series,target,label}=def().series(), n=gameNow().rounds.length;
   const all=series.flatMap(s=>s.pts), ymin=Math.min(0,...all), ymax=Math.max(target||0,...all);
-  const slim=w<460, z=parseFloat(getComputedStyle(document.documentElement).fontSize)/16, pad={l:34*z,r:(slim?44:150)*z,t:22*z,b:24*z};
+  const chars=a=>Math.max(...a.map(v=>fmt(Math.round(v)).length)), slim=w<460, z=parseFloat(getComputedStyle(document.documentElement).fontSize)/16, pad={l:Math.max(34,10+7*chars([ymin,ymax]))*z,r:(slim?Math.max(44,16+8*chars(series.map(s=>s.pts.at(-1)))):150)*z,t:22*z,b:24*z};
   const X=i=>pad.l+(n?i/n:0)*(w-pad.l-pad.r), Y=v=>pad.t+(1-(v-ymin)/((ymax-ymin)||1))*(h-pad.t-pad.b);
   const raw=(ymax-ymin)/4, mag=Math.pow(10,Math.floor(Math.log10(raw||1))), step=[1,2,5,10].map(m=>m*mag).find(s=>s>=raw)||mag*10;
   let g="";
@@ -902,13 +903,15 @@ function render(){
   syncWake(); syncBack();
 }
 
-/* The phone's own back button closes a sheet or goes back a page before it leaves the app. */
+/* The phone's own back button closes a sheet or goes back a page before it leaves the app.
+   The entry the app opened on is marked wara2:0, and the one added in front of it wara2:1. */
 let hashNow=location.hash;
 const canGoBack=()=>!modal.hidden||ui.screen!=="start"||!!ui.pick;
 function syncBack(){ hashNow=location.hash; if(canGoBack()&&!(history.state&&history.state.wara2)) history.pushState({wara2:1},"",location.href); }
 addEventListener("popstate",()=>{
-  if(history.state&&history.state.wara2) return;
-  if(location.hash!==hashNow) history.replaceState(null,"",hashNow||location.pathname);
+  if(!history.state){ history.replaceState({wara2:0},""); return; } // a new #tv or #remote typed in: hashchange draws it
+  if(history.state.wara2) return;
+  if(location.hash!==hashNow) history.replaceState(history.state,"",hashNow||location.pathname);
   if(!modal.hidden) closeModal();
   else if(ui.pick){ ui={screen:"start",pick:null}; draft=null; render(); }
   else if(["player","recap","night","cup"].includes(ui.screen)) goBack();
@@ -1312,7 +1315,7 @@ function fullscreen(){
   }catch(e){}
 }
 function setMode(m){
-  try{history.replaceState(null,"",m==="both"?location.pathname+location.search+"#both":"#"+m)}catch(e){location.hash=m}
+  try{history.replaceState(history.state,"",m==="both"?location.pathname+location.search+"#both":"#"+m)}catch(e){location.hash=m}
   render(); openModal(screenHTML(),"screen");
 }
 
@@ -1471,7 +1474,7 @@ loadPrefs(); loadLocalArchive(); loadPend(); loadRoster(); loadEvents();
 { // a scanned code says which table: /?t=<id>
   const t=new URLSearchParams(location.search).get("t");
   if(t&&/^[A-Za-z0-9_-]{2,64}$/.test(t)){ P.table=t; savePrefs(); }
-  if(location.search) history.replaceState(null,"",location.pathname+location.hash);
+  history.replaceState(history.state||{wara2:0},"",location.pathname+location.hash);
   TABLE=P.table||"main";
 }
 S=merge(loadLocal());

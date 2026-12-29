@@ -267,3 +267,36 @@ test("login is rate limited", async () => {
     s2.proc.kill();
   }
 });
+
+test("malformed requests get an answer and don't stop the server", async () => {
+  const { hostname, port } = new URL(srv.base);
+  const raw = await new Promise((resolve, reject) => {
+    let out = "";
+    const s = net.connect(Number(port), hostname, () => s.write("GET // HTTP/1.1\r\nHost: x\r\nConnection: close\r\n\r\n"));
+    s.on("data", (c) => (out += c)).on("end", () => resolve(out)).on("error", reject);
+  });
+  assert.match(raw, /^HTTP\/1\.1 400 /);
+  assert.equal((await fetch(srv.base + "/icons/%E0%A4%A")).status, 400);
+  assert.equal((await fetch(srv.base + "/api/health")).status, 200);
+});
+
+test("a cookie from another site on the domain doesn't block signing in", async () => {
+  assert.equal((await fetch(srv.base + "/login", { headers: { Cookie: "other=100%" } })).status, 200);
+  assert.equal((await fetch(srv.base + "/api/players", { headers: { Cookie: "other=100%; " + cookie } })).status, 200);
+});
+
+test("a data file that can't be read is set aside, not overwritten", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wara2-bad-"));
+  fs.writeFileSync(path.join(dir, "archive.json"), '{"g1":{"g":"t"');
+  const s = await startServer({ DATA_DIR: dir });
+  try {
+    const { cookie } = await login(s.base);
+    const r = await fetch(s.base + "/api/archive/g2", { method: "PUT", headers: { Cookie: cookie }, body: JSON.stringify({ g: "t", at: 1 }) });
+    assert.equal(r.status, 200);
+    const kept = fs.readdirSync(dir).filter((f) => f.startsWith("archive.json.unreadable"));
+    assert.equal(kept.length, 1);
+    assert.equal(fs.readFileSync(path.join(dir, kept[0]), "utf8"), '{"g1":{"g":"t"');
+  } finally {
+    s.proc.kill();
+  }
+});

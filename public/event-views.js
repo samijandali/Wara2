@@ -80,17 +80,30 @@ function nightCard(){
     const free=n.here.filter(h=>!busyNow().includes(h.id)).length;
     return `<div class="resume"><p class="hint">Game night, ${n.here.length} here</p><p>${n.here.length<4?"You need at least four people for the next game.":`${count(free,"person is","people are")} free. The next game needs four.`}</p><button class="ghost full" data-action="night">Who's here</button></div>`;
   }
-  const d=makeDraft(g); seatPairs(d,next.teams);
+  const d=makeDraft(g), on=inProgress(); seatPairs(d,next.teams);
   return `<div class="resume quick-deal"><p class="hint">Game night, next up</p><p class="lineup">${lineup(d)}</p>
     ${next.out.length?`<p class="hint">Sitting out: ${esc(listNames(next.out))}</p>`:""}
-    <button class="go" data-action="night-deal">Deal ${gameLabel(g)}</button>
-    <div class="two"><button class="ghost" data-action="pick" data-g="${g}">Change seats</button><button class="ghost" data-action="night">Who's here</button></div></div>`;
+    <button class="go" data-action="night-deal">Deal ${on?"at another table":gameLabel(g)}</button>
+    ${on?"":`<div class="two"><button class="ghost" data-action="pick" data-g="${g}">Change seats</button><button class="ghost" data-action="night">Who's here</button></div>`}</div>`;
 }
 /* Fills the setup form with the next four, when a night is on. */
 function seatTonight(d){
   const next=nextUp(); if(!next) return;
   seatPairs(d,next.teams);
   ui.fair="Next up tonight."+(next.out.length?" Sitting out: "+listNames(next.out)+".":"");
+}
+/* Deals the next four. If a game is still on here, they play at a free table instead. */
+async function nightDeal(){
+  const g=S.game, rules={...gameRules(g)}, next=nextUp(); if(!next) return render();
+  stopFx(); closeSheet();
+  try{
+    if(inProgress()){
+      TABLES=(await api("GET","/api/tables")).data;
+      const free=TABLES.find(t=>t.id!==TABLE&&!t.active);
+      if(!await sitAt(free?free.id:await openTable())) return;
+    }
+  }catch(e){ return cantDeal(e); }
+  draft=makeDraft(g); draft.s=rules; seatPairs(draft,next.teams); startGame();
 }
 function nightTally(n){
   const games=tonightGames(n), rows=games.length?nightRecap(games,rosterName).table:[];
@@ -109,7 +122,7 @@ function nightView(){
   const here=n.here.map(h=>h.id), games=tonightGames(n), busy=busyNow();
   const wait=Object.fromEntries(nightQueue(n.here,games,n.id).map(x=>[x.id,x.g]));
   return `<section class="page wide" aria-label="Game night">${pageHead("Game night",{back:true})}
-    <div class="cols"><div>${inProgress()&&!nextUp()?`<button class="go" data-action="continue">Back to the game</button>`:nightCard()}
+    <div class="cols"><div>${inProgress()?`<button class="go" data-action="continue">Back to the game</button>`:""}${!inProgress()||nextUp()?nightCard():""}
       <div class="sec-head"><h3>Tonight's wins</h3><small>${count(games.length,"game")}</small></div>${nightTally(n)}</div>
     <div><div class="sec-head"><h3>Who's here</h3><small>${here.length} people</small></div>
       <p class="hint">Tap when someone arrives, leaves or takes a break.</p>
@@ -217,20 +230,32 @@ function openMatch(id){
     <h4>Someone didn't show up?</h4>${[m.a,m.b].map(t=>`<button class="ghost full wrap" data-action="match-walk" data-m="${id}" data-w="${t}">${esc(pairNames(c.teams[t].p))} win the match</button>`).join("")}`;
   openModal(`<div class="sheet-head"><h2>${esc(m.round)}</h2><button class="ghost sm" data-action="close">Done</button></div>${versus(c,m)}${body}`,"match");
 }
+const cantDeal=e=>note("Couldn't deal",e.status?e.message:"The server didn't answer. Check your connection and try again.");
+/* Opens another table and returns its id. */
+async function openTable(){
+  const {data}=await api("POST","/api/tables",{});
+  if(!TABLES.some(t=>t.id===data.id)) TABLES.push({...data,active:false,players:[],rounds:0});
+  return data.id;
+}
+/* Moves this screen to a table to deal there. False if a game has just started on it. */
+async function sitAt(tid){
+  if(tid!==TABLE) switchTable(tid);
+  const {data}=await api("GET","/api/tables/"+encodeURIComponent(tid)+"/state");
+  if(data&&data.state&&(data.rev||0)>(S.rev||0)) S=merge(data.state);
+  if(!inProgress()) return true;
+  note("That table is taken","A game just started there. Pick another table."); return false;
+}
 async function dealMatch(mid,tid){
   const c=cupNow(), m=c&&cupMatches(cupBoard(c,archiveList())).find(x=>x.id===mid); if(!m||!ready(m)) return;
   try{
     TABLES=(await api("GET","/api/tables")).data; // someone may have dealt it a second ago
     const on=liveAt(c,m); if(on) return note("Already being played","This match is on at "+on.name+".");
-    if(!tid){ const {data}=await api("POST","/api/tables",{}); TABLES.push({...data,active:false,players:[],rounds:0}); tid=data.id; }
-    closeSheet(); if(tid!==TABLE) switchTable(tid);
-    const {data}=await api("GET","/api/tables/"+encodeURIComponent(tid)+"/state");
-    if(data&&data.state&&(data.rev||0)>(S.rev||0)) S=merge(data.state);
-    if(inProgress()) return note("That table is taken","A game just started there. Pick another table.");
+    if(!tid) tid=await openTable();
+    closeSheet(); if(!await sitAt(tid)) return;
     draft=makeDraft(c.g); draft.s={...draft.s,...c.s}; seatPairs(draft,[c.teams[m.a].p,c.teams[m.b].p]);
     if(draft.teams) draft.teams=[c.teams[m.a].n,c.teams[m.b].n];
     draft.cup={id:c.id,m:mid}; startGame();
-  }catch(e){ note("Couldn't deal",e.status?e.message:"The server didn't answer. Check your connection and try again."); }
+  }catch(e){ cantDeal(e); }
 }
 
 /* ---------- Where they show up elsewhere ---------- */
@@ -269,7 +294,7 @@ function eventAction(a,el){
     case "night-toggle": SFX.tap(); nightToggle(id); break;
     case "night-end": if(sure()) changeEvents("night",n=>{ n.end=Date.now(); }).then(ok=>{ if(ok){ if(archiveList().length) go("recap",{prev:null}); else home(); } }); break;
     case "night-next": home(); break;
-    case "night-deal": stopFx(); closeSheet(); draft=makeDraft(S.game); seatTonight(draft); ui.fair=""; startGame(); break;
+    case "night-deal": nightDeal(); break;
     case "cup": if(!inProgress()) atBoard=false; page("cup"); break;
     case "cup-past": page("cup",{cupId:el.dataset.id}); break;
     case "cup-set": {
