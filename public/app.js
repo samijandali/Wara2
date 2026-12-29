@@ -1,5 +1,5 @@
 /* Shown under More, and by /api/health. Keep it the same as package.json. */
-const VERSION="2.0.0";
+const VERSION="2.1.0";
 
 /* ---------- Copy ---------- */
 const TEAM_NAMES=["Yalla Habibi FC","The Overbidders","Abu Kaboot & Sons","Team Inshallah","The Tarneeb Mafia","Za'atar Assassins","Teta's Favorites","Shawarma Superstars","Kaak Kings","Card Sharks of Beirut","Wallah Kenna Rab7anin","Team Ma Ba3ref","El Arguile Gang","Khalas Crew","Hummus Among Us","Allo? Kaboot?","Sare2in el Tricks","Set Again FC","Wara2 Ammo","Manou2che Mafia"];
@@ -547,7 +547,7 @@ function startView(){
     const t=S.game==="tarneeb", tot=t?tTotals():lTotals(), names=t?[0,1].map(tname):[0,1,2,3].map(pname);
     top=`<div class="resume"><p class="hint">${t?"Tarneeb":"Likha"}, round ${gameNow().rounds.length+1}</p>
       <div class="rs-scores n${tot.length}">${tot.map((v,i)=>`<div style="--c:${t?PCOL[i]:lcol(i)}"><span>${esc(names[i])}</span><b>${fmt(v)}</b></div>`).join("")}</div>
-      <button class="go" data-action="continue">Continue</button></div>`;
+      <button class="go" data-action="continue">Continue</button><button class="linkish center-self" data-action="cancel-game">Cancel this game</button></div>`;
   } else {
     const d=makeDraft(S.game);
     if(draftReady(d)) top=`<div class="resume quick-deal"><p class="hint">Same crew as last time?</p><p class="lineup">${lineup(d)}</p>
@@ -996,7 +996,7 @@ function screenHTML(){
 function gameMenuHTML(){
   const b=(a,l)=>`<button class="line" data-action="${a}"><span class="line-main"><b>${l}</b></span></button>`, tv=mode()==="tv";
   return `<div class="sheet-head"><h2>${S.game==="likha"?"Likha":"Tarneeb"} <small>${esc(tableName())}</small></h2><button class="ghost sm" data-action="close">Done</button></div>
-    <div class="group">${b("new","New game")}${b("settings",S.game==="tarneeb"?"Rules and team names":"Rules")}${b("clock","Shot clock")}</div>
+    <div class="group">${b("new","New game")}${b("settings",S.game==="tarneeb"?"Rules and team names":"Rules")}${b("clock","Shot clock")}${gameNow().over?"":`<button class="line danger" data-action="cancel-game"><span class="line-main"><b>Cancel game</b></span></button>`}</div>
     <div class="group">${b("join","Invite with a QR code")}${b("tables","Tables")}${b("screen","Screens and TV")}</div>
     ${tv?`<div class="group">${b("hall","Hall of Shame")}${b("recap","Night recap")}${b("more","More")}</div>`:""}`;
 }
@@ -1149,6 +1149,8 @@ function applyRemote(data,initial){
   S=merge(data);
   // someone dealt a new game on another screen: follow them to the board
   if(!initial&&S.dealtAt&&S.dealtAt!==prevDeal&&ui.screen==="start"&&!ui.pick) ui={screen:"game",pick:null};
+  // someone cancelled the game on another screen
+  if(!initial&&prevDeal&&S.dealtAt===0&&!inProgress()){ if(["edit","menu","settings","turns","cancel"].includes(modal.dataset.kind)) closeSheet(); leaveBoard(); }
   // the TV is a display: it goes straight to a game that is already going
   if(mode()==="tv"&&ui.screen==="start"&&!ui.pick&&inProgress()) ui={screen:"game",pick:null};
   try{localStorage.setItem(stateKey(TABLE),JSON.stringify(S))}catch(e){}
@@ -1245,6 +1247,19 @@ function undo(){
   const G=gameNow(); if(!G.rounds.length) return;
   G.rounds.pop(); SFX.tap(); showChange();
 }
+/* Drops the game that's on. It was never saved as finished, so stats don't change.
+   dealtAt 0 means nothing is being played, and sends the other screens to the start. */
+function cancelHTML(){
+  const n=gameNow().rounds.length;
+  return `<h2>Cancel this game?</h2><p class="hint">${n?(n===1?"The round played so far is deleted":`The ${n} rounds played so far are deleted`):"Nothing has been scored yet"}, and the game won't count in anyone's stats. This can't be undone.</p>
+    <button class="go" data-action="cancel-confirm">Cancel game</button><button class="ghost full" data-action="close">Keep playing</button>`;
+}
+function cancelGame(){
+  closeSheet(); if(!inProgress()) { render(); return; }
+  freshGame(); S.dealtAt=0; S.fx=null; if(S.clock) S.clock={...S.clock,state:"stop"}; stopLocalClock();
+  leaveBoard(); save(); render(); scrollTo(0,0);
+}
+function leaveBoard(){ atBoard=false; if(ui.screen==="game") ui={screen:"start",pick:null}; }
 function rematch(){ stopFx(); freshGame(); S.fx=null; closeSheet(); save(); render(); }
 function setSetting(key,raw){
   const G=S.game==="tarneeb"?S.t:S.l;
@@ -1275,6 +1290,8 @@ document.addEventListener("click",ev=>{
     case "noop": break;
     case "gmenu": openModal(gameMenuHTML(),"menu"); break;
     case "nav-play": goPlay(); break;
+    case "cancel-game": openModal(cancelHTML(),"cancel"); break;
+    case "cancel-confirm": cancelGame(); break;
     case "more": page("more"); break;
     case "pick": ui.pick=el.dataset.g; draft=makeDraft(ui.pick); SFX.tap(); render(); scrollTo(0,0); break;
     case "shuffle": ui.fair=""; shuffleDraft(); SFX.tap(); render(); break;
