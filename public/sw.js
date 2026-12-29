@@ -1,8 +1,9 @@
 // Wara2 service worker: lets the app open with no connection.
 // The app shell is fetched from the network first (so a deploy shows up on the
 // next load) and falls back to the cached copy offline. /api is never cached.
-const CACHE = "wara2-shell-v2";
-const SHELL = ["/", "/index.html", "/app.css", "/app.js", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png"];
+const CACHE = "wara2-shell-v3";
+const SHELL = ["/", "/index.html", "/app.css", "/logic.js", "/app.js", "/vendor/qrcode.js", "/manifest.webmanifest", "/icons/icon-192.png", "/icons/icon-512.png",
+  "/fonts/lalezar-latin.woff2", "/fonts/lalezar-arabic.woff2", ...[400, 600, 700, 800].flatMap((x) => [`/fonts/baloo-latin-${x}.woff2`, `/fonts/baloo-arabic-${x}.woff2`])];
 
 self.addEventListener("install", (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));
@@ -22,17 +23,6 @@ self.addEventListener("fetch", (e) => {
   const url = new URL(req.url);
   if (url.origin === location.origin && url.pathname.startsWith("/api/")) return;
 
-  // Google Fonts: serve from cache when we have it, refresh in the background.
-  if (url.hostname === "fonts.googleapis.com" || url.hostname === "fonts.gstatic.com") {
-    e.respondWith(
-      caches.open(CACHE).then(async (c) => {
-        const hit = await c.match(req);
-        const net = fetch(req).then((res) => { if (res.ok || res.type === "opaque") c.put(req, res.clone()); return res; }).catch(() => hit);
-        return hit || net;
-      })
-    );
-    return;
-  }
   if (url.origin !== location.origin) return;
 
   e.respondWith(
@@ -41,7 +31,7 @@ self.addEventListener("fetch", (e) => {
         // never cache the login page a signed-out visit gets redirected to
         if (res.ok && !res.redirected && !url.pathname.startsWith("/login")) {
           const copy = res.clone(); // clone now, before the page reads the body
-          caches.open(CACHE).then((c) => c.put(req, copy));
+          caches.open(CACHE).then((c) => c.put(req.mode === "navigate" ? "/index.html" : req, copy));
         }
         return res;
       })

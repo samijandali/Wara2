@@ -21,19 +21,25 @@ const LOG_REQUESTS = process.env.LOG_REQUESTS === "1";
 const MAX_BODY = 1024 * 1024; // 1 MiB
 const MAX_ARCHIVE = 5000;
 const MAX_PLAYERS = 200;
+const MAX_TABLES = 12;
+const STALE_TABLE_MS = 14 * 864e5; // an extra table nobody touched for two weeks is dropped
 const HEARTBEAT_MS = 20000;
 const SESSION_DAYS = 180;
 const COOKIE = "wara2_session";
 const ID_RE = /^[A-Za-z0-9_-]{2,64}$/;
 
-const STATE_FILE = path.join(DATA_DIR, "state.json");
+const TABLES_FILE = path.join(DATA_DIR, "tables.json");
+const OLD_STATE_FILE = path.join(DATA_DIR, "state.json"); // from before there were several tables
 const ARCHIVE_FILE = path.join(DATA_DIR, "archive.json");
 const PLAYERS_FILE = path.join(DATA_DIR, "players.json");
 const SECRET_FILE = path.join(DATA_DIR, "session-secret");
 
 /* ---------- Storage ---------- */
 
-let live = { rev: 0, state: null }; // state: the whole shared game object from the app
+// Each table is one game being played: id -> { id, name, rev, state, updatedAt }.
+// state is the whole shared game object from the app. "main" always exists.
+const newTable = (id, name) => ({ id, name, rev: 0, state: null, updatedAt: Date.now() });
+let tables = { main: newTable("main", "Table 1") };
 let archive = {}; // id -> finished game record
 let players = []; // [{ id, name, hidden, createdAt }]
 let sessionKey = null;
@@ -52,9 +58,13 @@ const cleanName = (s) => String(s || "").replace(/\s+/g, " ").trim().slice(0, 24
 
 function loadData() {
   fs.mkdirSync(DATA_DIR, { recursive: true });
-  const s = readJson(STATE_FILE, null);
-  if (s && typeof s === "object" && s.state && typeof s.state === "object") {
-    live = { rev: Number(s.rev) || 0, state: s.state };
+  const t = readJson(TABLES_FILE, null);
+  if (isObj(t) && isObj(t.main)) {
+    tables = t;
+  } else {
+    // First start with several tables: the old single game becomes Table 1.
+    const s = readJson(OLD_STATE_FILE, null);
+    if (isObj(s) && isObj(s.state)) Object.assign(tables.main, { rev: Number(s.rev) || 0, state: s.state });
   }
   const a = readJson(ARCHIVE_FILE, {});
   if (a && typeof a === "object" && !Array.isArray(a)) archive = a;
@@ -175,7 +185,20 @@ setInterval(() => {
   for (const [ip, a] of attempts) if (a.until < now) attempts.delete(ip);
 }, 60e3).unref();
 
-const LOGIN_PAGE = (error) => `<!DOCTYPE html>
+// Where to go after signing in. Only paths on this site, never another host.
+function safeNext(value) {
+  const v = String(value || "");
+  if (!v.startsWith("/") || v.length > 200 || /[\\\s\x00-\x1f]/.test(v)) return "/";
+  try {
+    const u = new URL(v, "http://wara2.invalid");
+    return u.host === "wara2.invalid" ? u.pathname.replace(/^\/+/, "/") + u.search : "/";
+  } catch {
+    return "/";
+  }
+}
+const escAttr = (v) => v.replace(/&/g, "&amp;").replace(/"/g, "&quot;").replace(/</g, "&lt;");
+
+const LOGIN_PAGE = (error, next = "/") => `<!DOCTYPE html>
 <html lang="en"><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
 <meta name="theme-color" content="#0c2225"><meta name="color-scheme" content="dark">
@@ -201,7 +224,7 @@ button:active{transform:translateY(3px);box-shadow:0 2px 0 #a8701a}
 <h1>Wara2 <span>ورق</span></h1>
 <p>Scores for Tarneeb and Likha. Enter the password to keep score.</p>
 ${error ? `<div class="err" role="alert">${error}</div>` : ""}
-<form method="post" action="/login">
+<form method="post" action="/login"><input type="hidden" name="next" value="${escAttr(next)}">
 <label>Password<input type="password" name="password" autocomplete="current-password" required autofocus></label>
 <div style="height:14px"></div>
 <button type="submit">Sign in</button>
@@ -220,10 +243,11 @@ function readForm(req) {
   });
 }
 
-async function handleLogin(req, res) {
+async function handleLogin(req, res, url) {
   if (req.method === "GET") {
-    if (sessionOk(req)) return redirect(res, "/");
-    return html(res, 200, LOGIN_PAGE(""));
+    const next = safeNext(url.searchParams.get("next"));
+    if (sessionOk(req)) return redirect(res, next);
+    return html(res, 200, LOGIN_PAGE("", next));
   }
   if (req.method !== "POST") return json(res, 405, { error: "Method not allowed" });
   const ip = clientIp(req);
@@ -231,26 +255,28 @@ async function handleLogin(req, res) {
     return html(res, 429, LOGIN_PAGE("Too many wrong tries. Wait 15 minutes and try again."));
   }
   const form = await readForm(req);
+  const next = safeNext(form.get("next"));
   if (APP_PASSWORD && passwordOk(form.get("password"))) {
     attempts.delete(ip);
     res.setHeader("Set-Cookie", sessionCookie(req, makeSession(), SESSION_DAYS * 86400));
-    return redirect(res, "/");
+    return redirect(res, next);
   }
   noteFailure(ip);
   await new Promise((r) => setTimeout(r, 500)); // slows down guessing
-  return html(res, 401, LOGIN_PAGE("That password didn't work."));
+  return html(res, 401, LOGIN_PAGE("That password didn't work.", next));
 }
 
 /* ---------- Live updates (SSE) ---------- */
 
-const clients = new Map(); // res -> player id this screen picked as "me" (or "")
+const clients = new Map(); // res -> { me: player id this screen picked (or ""), table }
 
 function sendEvent(res, event, data) {
   res.write(`event: ${event}\ndata: ${JSON.stringify(data)}\n\n`);
 }
 
-function broadcast(event, data) {
-  for (const res of clients.keys()) {
+function broadcast(event, data, table) {
+  for (const [res, c] of clients) {
+    if (table && c.table !== table) continue;
     try {
       sendEvent(res, event, data);
     } catch {
@@ -259,7 +285,36 @@ function broadcast(event, data) {
   }
 }
 
-const presence = () => ({ ids: [...new Set([...clients.values()].filter(Boolean))] });
+const presence = () => ({ ids: [...new Set([...clients.values()].map((c) => c.me).filter(Boolean))] });
+
+/* ---------- Tables ---------- */
+
+// What other screens need to know about a table without loading its whole game.
+function tableSummary(t) {
+  const s = t.state;
+  const g = s ? (s.game === "likha" ? s.l : s.t) : null;
+  const rounds = g && Array.isArray(g.rounds) ? g.rounds : [];
+  const open = Boolean(g) && !g.over;
+  return {
+    id: t.id,
+    name: t.name,
+    game: s ? s.game : null,
+    rounds: rounds.length,
+    // dealt (or played) and not finished, the same rule the app uses
+    active: open && (rounds.length > 0 || Date.now() - (Number(s.dealtAt) || 0) < 6 * 3600e3),
+    players: g && Array.isArray(g.players) ? g.players.flat().filter((x) => typeof x === "string" && x) : [],
+  };
+}
+const tableList = () => Object.values(tables).map(tableSummary);
+let lastTables = "";
+function announceTables() {
+  const list = tableList();
+  const key = JSON.stringify(list);
+  if (key === lastTables) return;
+  lastTables = key;
+  broadcast("tables", list);
+}
+const liveOf = (t) => ({ rev: t.rev, state: t.state });
 
 setInterval(() => {
   for (const res of clients.keys()) {
@@ -283,10 +338,10 @@ function securityHeaders(res) {
     [
       "default-src 'self'",
       "script-src 'self'",
-      "style-src 'self' 'unsafe-inline' https://fonts.googleapis.com",
-      "font-src 'self' https://fonts.gstatic.com",
+      "style-src 'self' 'unsafe-inline'",
+      "font-src 'self'",
       "img-src 'self' data:",
-      "connect-src 'self' https://fonts.googleapis.com https://fonts.gstatic.com",
+      "connect-src 'self'",
       "manifest-src 'self'",
       "worker-src 'self'",
       "base-uri 'self'",
@@ -353,7 +408,9 @@ function sameOrigin(req) {
   }
 }
 
-const isObj = (v) => v && typeof v === "object" && !Array.isArray(v);
+function isObj(v) {
+  return Boolean(v) && typeof v === "object" && !Array.isArray(v);
+}
 
 function archiveList() {
   return Object.values(archive).sort((x, y) => (x.at || 0) - (y.at || 0));
@@ -378,9 +435,16 @@ async function handleApi(req, res, url) {
     });
     res.write("retry: 3000\n\n");
     const me = String(url.searchParams.get("me") || "");
-    clients.set(res, ID_RE.test(me) ? me : "");
+    const want = String(url.searchParams.get("table") || "main");
+    const table = Object.hasOwn(tables, want) ? tables[want] : null;
     sendEvent(res, "players", players);
-    sendEvent(res, "state", live);
+    sendEvent(res, "tables", tableList());
+    if (!table) {
+      sendEvent(res, "gone", {}); // closed while this screen was away; it moves to Table 1
+      return res.end();
+    }
+    clients.set(res, { me: ID_RE.test(me) ? me : "", table: table.id });
+    sendEvent(res, "state", liveOf(table));
     broadcast("presence", presence());
     req.on("close", () => {
       clients.delete(res);
@@ -389,8 +453,43 @@ async function handleApi(req, res, url) {
     return;
   }
 
-  if (p === "/api/state") {
-    if (req.method === "GET") return json(res, 200, live);
+  if (p === "/api/tables") {
+    if (req.method === "GET") return json(res, 200, tableList());
+    if (req.method === "POST") {
+      const cutoff = Date.now() - STALE_TABLE_MS;
+      for (const t of Object.values(tables)) if (t.id !== "main" && t.updatedAt < cutoff) delete tables[t.id];
+      if (Object.keys(tables).length >= MAX_TABLES) return json(res, 507, { error: "That's a lot of tables. Close one first." });
+      const names = new Set(Object.values(tables).map((t) => t.name));
+      let n = 2;
+      while (names.has(`Table ${n}`)) n++;
+      const t = newTable("t" + crypto.randomBytes(5).toString("hex"), `Table ${n}`);
+      tables[t.id] = t;
+      await persist(TABLES_FILE, tables);
+      announceTables();
+      return json(res, 201, { id: t.id, name: t.name });
+    }
+  }
+
+  const td = p.match(/^\/api\/tables\/([^/]+)$/);
+  if (td && req.method === "DELETE") {
+    const id = decodeURIComponent(td[1]);
+    if (id === "main") return json(res, 400, { error: "Table 1 always stays open" });
+    if (Object.hasOwn(tables, id)) {
+      delete tables[id];
+      await persist(TABLES_FILE, tables);
+      broadcast("gone", {}, id);
+      announceTables();
+    }
+    return json(res, 200, { ok: true });
+  }
+
+  // /api/state is Table 1, for screens still running the previous version.
+  const ts = p === "/api/state" ? [p, "main"] : p.match(/^\/api\/tables\/([^/]+)\/state$/);
+  if (ts) {
+    const id = decodeURIComponent(ts[1]);
+    const table = Object.hasOwn(tables, id) ? tables[id] : null;
+    if (!table) return json(res, 404, { error: "That table was closed" });
+    if (req.method === "GET") return json(res, 200, liveOf(table));
     if (req.method === "PUT") {
       const body = await readBody(req);
       const state = body.state;
@@ -398,10 +497,11 @@ async function handleApi(req, res, url) {
         return json(res, 400, { error: "Expected { state } with t and l games" });
       }
       const rev = Number(state.rev) || 0;
-      if (rev <= live.rev) return json(res, 409, live); // someone saved a newer game first
-      live = { rev, state };
-      await persist(STATE_FILE, live);
-      broadcast("state", live);
+      if (rev <= table.rev) return json(res, 409, liveOf(table)); // someone saved a newer game first
+      Object.assign(table, { rev, state, updatedAt: Date.now() });
+      await persist(TABLES_FILE, tables);
+      broadcast("state", liveOf(table), id);
+      announceTables();
       return json(res, 200, { rev });
     }
   }
@@ -495,6 +595,7 @@ const TYPES = {
   ".json": "application/json; charset=utf-8",
   ".webmanifest": "application/manifest+json; charset=utf-8",
   ".png": "image/png",
+  ".woff2": "font/woff2",
   ".svg": "image/svg+xml",
   ".ico": "image/x-icon",
   ".txt": "text/plain; charset=utf-8",
@@ -509,7 +610,7 @@ async function serveStatic(req, res, url) {
   let rel = decodeURIComponent(url.pathname);
   if (!isPublicFile(rel) && !sessionOk(req)) {
     // Pages go to the login screen; anything else just gets refused.
-    if (!path.extname(rel) || rel.endsWith(".html")) return redirect(res, "/login");
+    if (!path.extname(rel) || rel.endsWith(".html")) return redirect(res, "/login" + (url.search ? "?next=" + encodeURIComponent(rel + url.search) : ""));
     res.writeHead(401, { "Content-Type": "text/plain", "Cache-Control": "no-store" }).end("Sign in first");
     return;
   }
@@ -561,7 +662,7 @@ const server = http.createServer(async (req, res) => {
     res.on("finish", () => console.log(`${req.method} ${url.pathname} ${res.statusCode} ${Date.now() - started}ms`));
   }
   try {
-    if (url.pathname === "/login") await handleLogin(req, res);
+    if (url.pathname === "/login") await handleLogin(req, res, url);
     else if (url.pathname === "/logout" && req.method === "POST") {
       res.setHeader("Set-Cookie", sessionCookie(req, "", 0));
       redirect(res, "/login");

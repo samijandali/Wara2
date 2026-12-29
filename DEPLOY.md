@@ -119,7 +119,7 @@ The app keeps one list of everyone who plays. Seats are picked from that list at
 Everything lives in the container's `/data` folder, kept in the named volume (`wara2-main-data`):
 
 - `players.json`: the player list
-- `state.json`: the game in progress, team names and rules
+- `tables.json`: the game in progress at each table, team names and rules. The first start after updating from the single-table version copies `state.json` into it as Table 1 and leaves `state.json` alone
 - `archive.json`: every finished game, which the Hall of Shame and player stats are built from
 - `session-secret`: signs the sign-in cookies (delete it to sign everyone out)
 

@@ -143,6 +143,51 @@ test("data and sessions survive a restart", async () => {
   assert.equal((await (await call("/api/players")).json()).length, 4, "players kept, not re-seeded");
 });
 
+test("several tables: separate games, old address is Table 1, closing moves people out", async () => {
+  const made = await call("/api/tables", { method: "POST", body: "{}" });
+  assert.equal(made.status, 201);
+  const { id, name } = await made.json();
+  assert.equal(name, "Table 2");
+  const st = { ...game(5), t: { rounds: [{}], players: [["p_a", "p_b"], ["p_c", "p_d"]] } };
+  assert.equal((await call(`/api/tables/${id}/state`, { method: "PUT", body: JSON.stringify({ state: st }) })).status, 200);
+  assert.equal((await (await call("/api/state")).json()).rev, 300, "Table 1 is untouched");
+  assert.equal((await (await call("/api/tables/main/state")).json()).rev, 300);
+  const sum = (await (await call("/api/tables")).json()).find((x) => x.id === id);
+  assert.equal(sum.active, true);
+  assert.deepEqual(sum.players, ["p_a", "p_b", "p_c", "p_d"]);
+  assert.equal((await call("/api/tables/main", { method: "DELETE" })).status, 400);
+  assert.equal((await call(`/api/tables/${id}`, { method: "DELETE" })).status, 200);
+  assert.equal((await call(`/api/tables/${id}/state`)).status, 404);
+  assert.equal((await call("/api/tables/__proto__/state")).status, 404);
+  assert.match(await (await call(`/api/events?table=${id}`)).text(), /event: gone/);
+});
+
+test("a game saved by the single-table version becomes Table 1", async () => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), "wara2-old-"));
+  fs.writeFileSync(path.join(dir, "state.json"), JSON.stringify({ rev: 77, state: game(77) }));
+  const s2 = await startServer({ DATA_DIR: dir });
+  try {
+    const c = (await login(s2.base)).cookie;
+    assert.equal((await (await fetch(s2.base + "/api/tables/main/state", { headers: { Cookie: c } })).json()).rev, 77);
+  } finally {
+    s2.proc.kill();
+  }
+});
+
+test("sign-in goes back to the scanned table, never to another site", async () => {
+  const r = await fetch(srv.base + "/?t=tabc", { redirect: "manual" });
+  assert.equal(r.headers.get("location"), "/login?next=" + encodeURIComponent("/?t=tabc"));
+  const go = async (next) => {
+    const x = await fetch(srv.base + "/login", { method: "POST", redirect: "manual", body: new URLSearchParams({ password: PASSWORD, next }) });
+    return x.headers.get("location");
+  };
+  assert.equal(await go("/?t=tabc"), "/?t=tabc");
+  for (const bad of ["https://evil.example", "//evil.example", "/\\evil.example", "/\t/evil.example", "javascript:alert(1)", "/.//evil.example"]) {
+    assert.match(await go(bad), /^\/(?!\/)/, bad);
+    assert.equal(new URL(await go(bad), srv.base).host, new URL(srv.base).host, bad);
+  }
+});
+
 test("changing the password signs everyone out", async () => {
   const other = await startServer({ DATA_DIR: srv.dataDir, APP_PASSWORD: "new password" });
   try {

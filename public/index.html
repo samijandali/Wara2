@@ -14,9 +14,8 @@
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="icon" href="/icons/icon-192.png" sizes="192x192" type="image/png">
 <link rel="apple-touch-icon" href="/icons/apple-touch-icon.png">
-<link rel="preconnect" href="https://fonts.googleapis.com">
-<link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
-<link href="https://fonts.googleapis.com/css2?family=Lalezar&family=Baloo+Bhaijaan+2:wght@400;600;700;800&display=swap" rel="stylesheet">
+<link rel="preload" href="/fonts/lalezar-latin.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="preload" href="/fonts/baloo-latin-700.woff2" as="font" type="font/woff2" crossorigin>
 <link rel="stylesheet" href="/app.css">
 </head>
 <body>
@@ -31,6 +30,7 @@
     <button class="btn ingame" id="btn-undo" data-action="undo" title="Undo last round (U)">Undo</button>
     <button class="btn ingame" id="btn-clock" data-action="clock" title="Shot clock (C)">Shot clock</button>
     <button class="btn ingame desk" id="btn-rules" data-action="settings">Rules & names</button>
+    <button class="btn tv-only" data-action="join">Join code</button>
     <button class="btn desk" id="btn-hall" data-action="hall">Hall of Shame</button>
     <button class="btn ingame desk" id="btn-new" data-action="new">New game</button>
     <button class="btn menu-btn" data-action="menu" aria-label="Menu"><span class="dot-sync" id="sync-dot"></span>Menu</button>
@@ -41,6 +41,8 @@
 <div class="modal" id="modal" hidden></div>
 <canvas id="fx" aria-hidden="true"></canvas>
 
+<script src="/vendor/qrcode.js"></script>
+<script src="/logic.js"></script>
 <script src="/app.js"></script>
 </body>
 </html>

@@ -10,6 +10,13 @@ Scoreboard for Tarneeb and Likha nights. The board goes up on the TV, and your p
 - **Likha:** four seats around a table, the Queen of ♠ and 10♦ (with doubling), hearts counted with a "rest" button, lowest score wins.
 - **Phone as the remote:** open the same address on the laptop plugged into the TV and on your phones. Every round shows up on every screen right away.
 - **Made for phones:** installs to the Home Screen and opens full screen. It keeps the screen awake during a game, vibrates on Android, works offline, and catches up when it's back online.
+- **Quick start:** "Same crew as last time?" deals a new game in one tap, with your house rules remembered.
+- **Fair teams:** pairs four people into the closest match from past games, or shuffle for a random draw.
+- **Fix any round:** tap a round in History to change or delete it. Scores, the winner and the stats follow.
+- **Several tables:** two groups can play at once. Each table has its own game; the stats are shared.
+- **Scan to join:** the TV shows a QR code that opens that table on a phone (the password is still needed).
+- **Seasons, streaks and head to head:** the Hall of Shame shows one month or all time. A night runs until 6 in the morning, so late games count for the night before.
+- **Night recap:** a picture with the night's winner, best pair and worst set, ready for the group chat.
 - **Seat picker:** tap a seat and pick from the list (people with the app open show first), or shuffle teams.
 - **Hall of Shame:** all-time stats per person (sets, kaboots, Queens eaten, who owes the tea), a score chart and a shot clock for slow players.
 
@@ -50,17 +57,20 @@ Laptop shortcuts: **U** undo, **C** shot clock, **F** full screen.
 ```
 server.js            Node http server: static files, JSON API, Server-Sent Events
 public/index.html    App shell
-public/app.js        The whole app (no framework, no build step)
+public/app.js        The app (no framework, no build step)
+public/logic.js      Scoring rules, stats, fair teams and the night recap (pure functions)
+public/fonts, public/vendor   Lalezar and Baloo Bhaijaan 2 (OFL), qrcode-generator 2.0.4 (MIT)
 public/app.css       Styles
 public/sw.js         Service worker for offline use
 public/manifest.webmanifest, public/icons/   Install metadata and icons
-test/                Server tests (node --test)
+test/                Server and scoring tests (node --test)
 ```
 
 - `POST /login`, `POST /logout`: sign in with the password (sets a signed session cookie) and out.
 - `GET /api/players`, `POST /api/players`, `PATCH /api/players/:id`: the player list (add, rename, hide).
-- `GET /api/state`, `PUT /api/state`: the shared game. The newest revision wins. An older save gets `409` back with the current game.
-- `GET /api/events?me=<player id>`: Server-Sent Events: `state` on every change, `players` when the list changes, `archive` when a game finishes, `presence` for who has the app open.
+- `GET /api/tables`, `POST /api/tables`, `DELETE /api/tables/:id`: the tables. Table 1 (`main`) always exists.
+- `GET /api/tables/:id/state`, `PUT /api/tables/:id/state`: the game at a table (`/api/state` is Table 1). The newest revision wins. An older save gets `409` back with the current game.
+- `GET /api/events?table=<id>&me=<player id>`: Server-Sent Events: `state` on every change at that table, `tables` when a table opens, closes or moves on a round, `gone` when it closes, `players` when the list changes, `archive` when a game finishes, `presence` for who has the app open.
 - `GET /api/archive`, `PUT /api/archive/:id`, `DELETE /api/archive/:id`, `DELETE /api/archive`: finished games.
 - `GET /api/health`: the only API route that works without signing in.
 
