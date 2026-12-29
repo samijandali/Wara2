@@ -75,13 +75,20 @@ The app lives at **https://wara2.samijandali.com** (main), with an optional test
 
 Live sync uses Server-Sent Events (`/api/events`). Caddy streams them without extra settings. With nginx instead, add to that `location`: `proxy_buffering off; proxy_read_timeout 1h; proxy_http_version 1.1;`.
 
-**Oracle Cloud:** ports 80 and 443 have to be open in two places: the instance's VCN security list (ingress rules for TCP 80 and 443), and the instance's own firewall. Oracle's Ubuntu images ship with `iptables` rules that drop everything except SSH:
+**Oracle Cloud:** two firewalls sit in front of the app.
 
-```bash
-sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 80 -j ACCEPT
-sudo iptables -I INPUT 6 -m state --state NEW -p tcp --dport 443 -j ACCEPT
-sudo netfilter-persistent save
-```
+- The instance's VCN security list: only TCP 22, 80 and 443 should be open to the internet. Leave 3100 and 3101 closed there.
+- The server's own firewall. This server runs Oracle Linux, which uses `firewalld`. Caddy runs in Docker and reaches the app through the server's private IP (`10.0.0.22:3101`), so the app port has to be open in `firewalld`, the same as the other apps' ports:
+
+  ```bash
+  sudo firewall-cmd --list-ports                                   # see which app ports are already open
+  sudo firewall-cmd --permanent --add-port=3101/tcp                # main
+  sudo firewall-cmd --permanent --add-port=3100/tcp                # uat, if you run it
+  sudo firewall-cmd --reload
+  curl -s -m 3 http://10.0.0.22:3101/api/health                    # should print {"ok":true,...}
+  ```
+
+  If Caddy logs `dial tcp 10.0.0.22:3101: i/o timeout`, this step (or a container still bound to 127.0.0.1 from an old version) is the cause.
 
 If your other sites already work over HTTPS on this server, this is done.
 
