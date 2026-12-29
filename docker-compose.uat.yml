@@ -11,9 +11,10 @@ services:
     image: wara2:uat
     container_name: wara2-uat
     ports:
-      # Only reachable from the server itself; Caddy on the host proxies to it.
-      # Use "3100:8080" instead if you want to hit it directly by IP.
-      - "127.0.0.1:3100:8080"
+      # Published on the host like the other apps on this server, so the Caddy
+      # container can reach it. The password protects it either way; keep 3100
+      # closed in the Oracle security list so only Caddy (80/443) is public.
+      - "3100:8080"
     environment:
       APP_PASSWORD: ${APP_PASSWORD:?Set APP_PASSWORD in .env (see .env.example)}
       SEED_PLAYERS: ${SEED_PLAYERS:-}

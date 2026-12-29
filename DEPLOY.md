@@ -34,7 +34,7 @@ Repeat with the `uat` branch in a `wara2-uat` folder and `./deploy.sh uat` if yo
 
 [`deploy.sh`](deploy.sh) stops with an error if `APP_PASSWORD` isn't set. Otherwise it runs `git pull`, `docker compose … up -d --build`, waits up to 30 seconds for `/api/health` to answer (and prints the container logs if it doesn't), then prunes BuildKit cache older than 7 days (`168h`). Override the keep window with `DOCKER_BUILDER_PRUNE_UNTIL` (e.g. `72h`). Prune failures are ignored and must not fail the deploy.
 
-The containers publish on `127.0.0.1` only, so the app is reachable from the server itself and through Caddy, not by raw IP. To hit it directly by IP while testing, change `"127.0.0.1:3101:8080"` to `"3101:8080"` in the compose file (and open the port in the Oracle security list).
+The containers publish ports 3100 and 3101 on the host, the same way the other apps on this server do, so a Caddy container can reach them. Keep those ports closed in the Oracle security list: only 80 and 443 need to be public, and Caddy forwards from there. Check the app is up from the server with `curl -s localhost:3101/api/health`.
 
 **Useful commands (run from the matching folder):**
 
@@ -53,22 +53,24 @@ docker compose -f docker-compose.main.yml restart web     # restart after editin
 The app lives at **https://wara2.samijandali.com** (main), with an optional test copy at **https://wara2-uat.samijandali.com** (uat).
 
 1. DNS: add an `A` record for `wara2` (and `wara2-uat` if you want the test copy) on `samijandali.com`, pointing at the server's public IP. If the domain is on Cloudflare, set the record to **DNS only** (grey cloud) so Caddy can get its certificate.
-2. Add to `/etc/caddy/Caddyfile`:
+2. Add a block to your Caddyfile. **Caddy runs in Docker on this server** (`~/caddy`), so `localhost` inside Caddy is the Caddy container, not the server. Use the same upstream host your other blocks use (look at the bitbytelabs block: `grep -n reverse_proxy ~/caddy/Caddyfile`) and swap in port 3101. The example below assumes `host.docker.internal`; if your other blocks say something else, such as `172.17.0.1` or the server's private IP, use that.
 
    ```text
    wara2.samijandali.com {
        encode zstd gzip
-       reverse_proxy localhost:3101
+       reverse_proxy host.docker.internal:3101
    }
 
    # optional test copy (uat branch)
    wara2-uat.samijandali.com {
        encode zstd gzip
-       reverse_proxy localhost:3100
+       reverse_proxy host.docker.internal:3100
    }
    ```
 
-3. Check and reload: `sudo caddy validate --config /etc/caddy/Caddyfile && sudo systemctl reload caddy`. Caddy gets and renews the certificate on its own.
+3. Reload Caddy: `cd ~/caddy && docker compose exec caddy caddy reload --config /etc/caddy/Caddyfile` (or `docker compose restart caddy`). Caddy gets and renews the certificate on its own once the DNS record resolves.
+
+   Your other domains sit behind Cloudflare's proxy (orange cloud) with Cloudflare origin certificates. To do the same for this one, make the record proxied, create an origin certificate for `*.samijandali.com` in Cloudflare (SSL/TLS > Origin Server), put it next to the others, and add a `tls <cert> <key>` line to the block, like the other sites have.
 4. Open https://wara2.samijandali.com: you should see the sign-in page.
 
 Live sync uses Server-Sent Events (`/api/events`). Caddy streams them without extra settings. With nginx instead, add to that `location`: `proxy_buffering off; proxy_read_timeout 1h; proxy_http_version 1.1;`.

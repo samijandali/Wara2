@@ -11,7 +11,7 @@ services:
     image: wara2:uat
     container_name: wara2-uat
     ports:
-      - "127.0.0.1:3100:8080"
+      - "3100:8080"
     environment:
       APP_PASSWORD: ${APP_PASSWORD:?Set APP_PASSWORD in .env (see .env.example)}
       SEED_PLAYERS: ${SEED_PLAYERS:-}
@@ -23,7 +23,7 @@ services:
     image: wara2:main
     container_name: wara2-main
     ports:
-      - "127.0.0.1:3101:8080"
+      - "3101:8080"
     environment:
       APP_PASSWORD: ${APP_PASSWORD:?Set APP_PASSWORD in .env (see .env.example)}
       SEED_PLAYERS: ${SEED_PLAYERS:-}
