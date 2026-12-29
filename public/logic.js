@@ -86,12 +86,13 @@ function computeStats(arch,nameFor){
         p.t.g++; if(won) p.t.w++;
         mark(p.t.partners,mate.key,won);
         seats[1-ti].forEach(o=>mark(p.t.vs,o.key,won));
+        let kab=0, bid13=0;
         (a.rounds||[]).forEach(r=>{
           // rounds from before bidders were tracked (p missing) count for both partners
           if(r.b!==ti||(r.p!=null&&r.p!==j)) return;
-          p.t.bids++; if(r.tr>=r.bid) p.t.made++; else p.t.set++; if(r.tr===13) p.t.kab++;
+          p.t.bids++; if(r.tr>=r.bid) p.t.made++; else p.t.set++; if(r.tr===13){ p.t.kab++; kab++; if(r.bid===13&&!r.auto&&r.p===j) bid13++; }
         });
-        p.recent.push({at:a.at,g:"t",won,lost:!won,mate:mate.key||null,score:(a.final||[])[ti],other:(a.final||[])[1-ti]});
+        p.recent.push({id:a.id,at:a.at,g:"t",kab,bid13,won,lost:!won,mate:mate.key||null,score:(a.final||[])[ti],other:(a.final||[])[1-ti]});
       }));
     } else if(a.g==="l"){
       const side=likhaSides(a.over||{}), f=a.final||[], ptn=(a.over||{}).partners;
@@ -102,7 +103,7 @@ function computeStats(arch,nameFor){
         // head to head: in partners the pair's result, otherwise whoever finished lower
         seats.forEach((o,k)=>{ if(k===i||(ptn&&k%2===i%2)) return; if(ptn) mark(p.l.vs,o.key,won); else if(f[i]!==f[k]) mark(p.l.vs,o.key,f[i]<f[k]); });
         (a.rounds||[]).forEach(r=>{ p.l.rounds++; p.l.pts+=r.p[i]||0; if(r.q===i){p.l.q++; if(r.qd) p.l.qd++} if(r.d===i) p.l.d++; });
-        p.recent.push({at:a.at,g:"l",won,lost,score:f[i]});
+        p.recent.push({id:a.id,at:a.at,g:"l",won,lost,score:f[i]});
       });
     }
   }
@@ -114,28 +115,34 @@ function streaks(recent){
   return {now,best};
 }
 
-/* ---------- Fair teams ----------
-   Everyone starts at 1000 and trades points after each game, more for an upset. */
-function ratings(arch,g){
-  const R={}, val=k=>R[k]==null?1000:R[k], exp=(a,b)=>1/(1+Math.pow(10,(b-a)/400));
+/* ---------- Ratings ----------
+   Everyone starts at 1000 and trades points after each game: more for beating a
+   stronger side, fewer for beating a weaker one. A pair plays at the average of
+   its two ratings. The first games count double, so a rating finds its level
+   quickly and then settles. Each kind of game has its own ratings. */
+const RATED_AFTER=5; // games before a rating is worth ranking
+function ratingTable(arch,g){
+  const R={}, val=k=>R[k]?R[k].r:1000, exp=(a,b)=>1/(1+Math.pow(10,(b-a)/400));
+  const K=k=>R[k]&&R[k].g>=15?20:40;
   for(const a of arch.filter(x=>x.g===g).sort((x,y)=>(x.at||0)-(y.at||0))){
-    const seats=seatsOf(a), teams= g==="t"?seats:(a.over||{}).partners?[[seats[0],seats[2]],[seats[1],seats[3]]]:null;
+    const seats=seatsOf(a), over=a.over||{}, d=[]; // [key, share won minus share expected]
+    const teams=Array.isArray(seats[0])?seats:over.partners?[[seats[0],seats[2]],[seats[1],seats[3]]]:null;
     if(teams){
-      const w=g==="t"?a.w:a.over.win, mean=t=>(val(t[0].key)+val(t[1].key))/2;
-      const gain=32*(1-exp(mean(teams[w]),mean(teams[1-w])));
-      const next=teams.flatMap((t,i)=>t.map(x=>[x.key,val(x.key)+(i===w?gain:-gain)]));
-      next.forEach(([k,v])=>{ if(k) R[k]=v; });
+      const w=over.partners?[].concat(over.win)[0]%2:a.w, mean=t=>(val(t[0].key)+val(t[1].key))/2;
+      const miss=1-exp(mean(teams[w]),mean(teams[1-w]));
+      teams.forEach((t,i)=>t.forEach(x=>d.push([x.key,i===w?miss:-miss])));
     } else {
-      const f=a.final||[], d=[0,0,0,0];
-      for(let i=0;i<4;i++) for(let k=i+1;k<4;k++){
-        const res=f[i]===f[k]?.5:(f[i]<f[k]?1:0), ch=11*(res-exp(val(seats[i].key),val(seats[k].key)));
-        d[i]+=ch; d[k]-=ch;
-      }
-      const next=seats.map((x,i)=>[x.key,val(x.key)+d[i]]); next.forEach(([k,v])=>{ if(k) R[k]=v; });
+      // everyone against everyone: in Likha the lower score wins
+      const f=(a.final||[]).map(v=>g==="l"?-v:v);
+      seats.forEach((x,i)=>d.push([x.key,seats.reduce((s,o,k)=>k===i?s:s+(f[i]===f[k]?.5:f[i]>f[k]?1:0)-exp(val(x.key),val(o.key)),0)/3]));
     }
+    d.map(([k,v])=>[k,K(k)*v]).forEach(([k,v])=>{ if(k) R[k]={r:val(k)+v,g:(R[k]?R[k].g:0)+1,last:v}; });
   }
   return R;
 }
+function ratings(arch,g){ return Object.fromEntries(Object.entries(ratingTable(arch,g)).map(([k,x])=>[k,x.r])); }
+
+/* ---------- Fair teams ---------- */
 /* Four people, three ways to pair them up: the closest match. Ties are drawn at random. */
 function fairSplit(keys,R,rnd=Math.random){
   const val=k=>R[k]==null?1000:R[k];
@@ -145,6 +152,57 @@ function fairSplit(keys,R,rnd=Math.random){
   });
   const min=Math.min(...ways.map(w=>w.gap)), best=ways.filter(w=>w.gap-min<1e-6);
   return best[Math.floor(rnd()*best.length)];
+}
+
+/* ---------- Bidding ----------
+   Only Tarneeb rounds that say which player bid. Entering the bid is optional
+   when they made it, so the average, and the tricks to spare, use only the
+   rounds where a bid was entered. A set always has its bid. */
+const STYLE_AFTER=10; // bids before calling anyone's bidding high or safe
+function bidding(arch,nameFor){
+  const all={}, avg=(sum,n)=>n?sum/n:null;
+  for(const a of arch) if(a.g==="t"){
+    const seats=seatsOf(a);
+    for(const r of a.rounds||[]) seats[r.b].forEach((x,j)=>{
+      if(!x.key||(r.p!=null&&r.p!==j)) return;
+      const p=all[x.key]||(all[x.key]={key:x.key,pid:x.pid,name:(x.pid&&nameFor(x.pid))||x.snap||"Someone",n:0,made:0,entered:0,bid:0,over:0,overN:0,under:0,unnamed:0});
+      if(r.p==null){ p.unnamed++; return; }
+      const made=r.tr>=r.bid; p.n++; if(made) p.made++; else p.under+=r.bid-r.tr;
+      if(!r.auto){ p.entered++; p.bid+=r.bid; if(made){p.overN++; p.over+=r.tr-r.bid} }
+    });
+  }
+  return Object.values(all).filter(p=>p.n).map(p=>{
+    const set=p.n-p.made, spare=avg(p.over,p.overN), rate=set/p.n;
+    // high: set 4 times in 10 or more. safe: hardly ever set, with 2 tricks or more to spare.
+    const style=p.n<STYLE_AFTER?null:rate>=.4?"high":rate>.15?"right":p.overN<3?"unsure":spare>=2?"safe":"right";
+    return {key:p.key,pid:p.pid,name:p.name,n:p.n,made:p.made,set,entered:p.entered,avg:avg(p.bid,p.entered),spare,short:avg(p.under,set),unnamed:p.unnamed,style};
+  });
+}
+
+/* ---------- Milestones ----------
+   Worked out from the finished games, so fixing a round fixes these too.
+   Takes one person from computeStats, over all their games. */
+const MILESTONES=[
+  {k:"wins",steps:[1,10,50,100,250,500],name:n=>n===1?"First win":n+" wins"},
+  {k:"games",steps:[10,50,100,250,500],name:n=>n+" games played"},
+  {k:"streak",steps:[5,10,15],name:n=>n+" wins in a row"},
+  {k:"kaboots",steps:[1,10,25,50],name:n=>n===1?"First kaboot":n+" kaboots"},
+  {k:"bid13",steps:[1,5,10],name:n=>n===1?"Bid 13 and made it":"Made a bid of 13, "+n+" times"},
+  {k:"partners",steps:[3,5,10],name:n=>"Won with "+n+" partners"}
+];
+function milestoneName(k,n){ return MILESTONES.find(m=>m.k===k).name(n); }
+function milestones(p){
+  const have={wins:0,games:0,streak:0,kaboots:0,bid13:0,partners:0}, mates=new Set(), got={}; let run=0;
+  for(const r of p.recent){
+    have.games++; run=r.won?run+1:0; if(r.won){ have.wins++; if(r.mate) mates.add(r.mate); }
+    have.streak=Math.max(have.streak,run); have.partners=mates.size; have.kaboots+=r.kab||0; have.bid13+=r.bid13||0;
+    for(const m of MILESTONES) for(const n of m.steps) if(have[m.k]>=n&&!(got[m.k]||[]).some(x=>x.n===n)) (got[m.k]=got[m.k]||[]).push({n,id:r.id,at:r.at});
+  }
+  return MILESTONES.map(m=>({k:m.k,have:have[m.k],got:got[m.k]||[],next:m.steps.find(n=>n>have[m.k])||null}));
+}
+/* What each player reached in one game, for the win screen. */
+function newMilestones(arch,id,nameFor){
+  return computeStats(arch,nameFor).map(p=>({key:p.key,name:p.name,labels:milestones(p).flatMap(m=>m.got.filter(x=>x.id===id).map(x=>milestoneName(m.k,x.n)))})).filter(x=>x.labels.length);
 }
 
 /* ---------- Night recap ---------- */

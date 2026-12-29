@@ -11,7 +11,10 @@ Scoreboard for Tarneeb and Likha nights. The board goes up on the TV, and your p
 - **Phone as the remote:** open the same address on the laptop plugged into the TV and on your phones. Every round shows up on every screen right away.
 - **Made for phones:** installs to the Home Screen and opens full screen. It keeps the screen awake during a game, vibrates on Android, works offline, and catches up when it's back online.
 - **Quick start:** "Same crew as last time?" deals a new game in one tap, with your house rules remembered.
-- **Fair teams:** pairs four people into the closest match from past games, or shuffle for a random draw.
+- **Player ratings:** one score per person for each kind of game, starting at 1000. It accounts for who you played with and against, so beating a stronger pair earns more. Ranked after 5 games.
+- **Fair teams:** pairs four people into the closest match by rating, or shuffle for a random draw.
+- **Bidding stats:** each person's average bid, how often they make it, and whether they bid too high or too safe (after 10 bids). Averages use only rounds where a bid was entered.
+- **Milestones:** 50 wins, first kaboot, 5 wins in a row and more, on each profile and on the win screen when someone reaches one.
 - **Fix any round:** tap a round in History to change or delete it. Scores, the winner and the stats follow.
 - **Several tables:** two groups can play at once. Each table has its own game; the stats are shared.
 - **Scan to join:** the TV shows a QR code that opens that table on a phone (the password is still needed).

@@ -1,5 +1,5 @@
 /* Shown under More, and by /api/health. Keep it the same as package.json. */
-const VERSION="2.1.0";
+const VERSION="2.2.0";
 
 /* ---------- Copy ---------- */
 const TEAM_NAMES=["Yalla Habibi FC","The Overbidders","Abu Kaboot & Sons","Team Inshallah","The Tarneeb Mafia","Za'atar Assassins","Teta's Favorites","Shawarma Superstars","Kaak Kings","Card Sharks of Beirut","Wallah Kenna Rab7anin","Team Ma Ba3ref","El Arguile Gang","Khalas Crew","Hummus Among Us","Allo? Kaboot?","Sare2in el Tricks","Set Again FC","Wara2 Ammo","Manou2che Mafia"];
@@ -82,7 +82,7 @@ function shuffleDraft(){
   for(let i=names.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[names[i],names[j]]=[names[j],names[i]]}
   keys.forEach((k,i)=>setSlot(draft,k,names[i]));
 }
-/* Closest match from everyone's record. Likha partners sit across from each other. */
+/* Closest match from everyone's ratings. Likha partners sit across from each other. */
 function fairDraft(){
   const isT=draft.g==="tarneeb", ids=slotKeys(draft).map(k=>getSlot(draft,k));
   const arch=archiveList(), R=ratings(arch,isT?"t":"l"), f=fairSplit(ids,R);
@@ -90,7 +90,7 @@ function fairDraft(){
   else draft.players=[f.teams[0][0],f.teams[1][0],f.teams[0][1],f.teams[1][1]];
   if(!ids.some(id=>R[id]!=null)) return "Nobody here has finished a game yet, so this one is a random draw.";
   const a=Math.round(f.chance*100), nm=t=>t.map(nameOf).join(" & ");
-  return a===50?"An even match: 50/50 going by past games.":`Closest match: ${a>50?nm(f.teams[0]):nm(f.teams[1])} slightly ahead, ${Math.max(a,100-a)}% to win going by past games.`;
+  return a===50?"An even match: 50/50 going by ratings.":`Closest match: ${a>50?nm(f.teams[0]):nm(f.teams[1])} slightly ahead, ${Math.max(a,100-a)}% to win going by ratings.`;
 }
 function startGame(){
   const d=draft; if(!d||!draftReady(d)) return;
@@ -149,7 +149,7 @@ function fireFx(fx){
   flash={g:fx.g,d:fx.d};
   if(ui.screen!=="game") return;
   if(fx.kind==="win"){
-    setTimeout(()=>showWin(fx.title,fx.sub),650);
+    setTimeout(()=>showWin(fx.title,fx.sub,fx.miles),650);
   } else {
     if(fx.kind==="kaboot"){SFX.kaboot();confetti(60)}
     else if(fx.kind==="set") SFX.set();
@@ -191,7 +191,7 @@ function winText(){
 function showChange(d,kind){
   const ended=settle();
   if(ended||kind){
-    S.fx={id:newId(),g:S.game==="tarneeb"?"t":"l",d:d||[],kind:kind||"point",...(ended?{kind:"win",...winText()}:{})};
+    S.fx={id:newId(),g:S.game==="tarneeb"?"t":"l",d:d||[],kind:kind||"point",...(ended?{kind:"win",...winText(),miles:newMilestones(archiveList(),gameNow().gid,rosterName).map(m=>[m.name,m.labels.join(", ")])}:{})};
     fireFx(S.fx);
   }
   save(); render();
@@ -416,7 +416,7 @@ function tFields(e,ed){
   return {ok:!!r,msg,html:`
     <div class="step"><div class="step-label"><span>Who won the bid?</span>${ed&&named&&e.b!=null&&e.p==null?`<small>${esc(tname(e.b))}, player not saved</small>`:""}</div>${who}</div>
     <div class="step"><div class="step-label"><span>Tricks they took</span></div><div class="chips">${tricks}</div></div>
-    <div class="step ${needBid?"need":""}"><div class="step-label"><span>Their bid</span><small>Only if they got set</small></div><div class="chips">${bids}</div></div>`};
+    <div class="step ${needBid?"need":""}"><div class="step-label"><span>Their bid</span><small>Optional if they made it</small></div><div class="chips">${bids}</div></div>`};
 }
 /* Before anything is tapped, the bar shows the last round, so a typo is one tap to fix. */
 function lastRound(text){
@@ -497,9 +497,58 @@ function overPanel(){
     <p class="hint">Typo in a round? Fix it from the round list and the result updates.</p></div>`;
 }
 
+/* ---------- Ratings, bidding and milestones ---------- */
+const BID_STYLE={high:"Bids too high",safe:"Bids too safe",right:"Bids about right"};
+const dec=n=>n==null?"-":n.toFixed(1);
+const RATED=[["t","Tarneeb"],["l","Likha"]];
+/* One group a game: ranked once someone has played enough, the rest listed under them. */
+function ratingBoard(){
+  const arch=archiveList(), who=getStats(arch);
+  return `<p class="hint">All time. Everyone starts at 1000, and beating stronger players earns more. Fair teams uses these.</p>`+RATED.map(([g,label])=>{
+    const R=ratingTable(arch,g), on=k=>R[k].g>=RATED_AFTER;
+    const list=who.filter(p=>R[p.key]).sort((a,b)=>on(b.key)-on(a.key)||R[b.key].r-R[a.key].r); let n=0;
+    return list.length?`<div class="sec-head"><h3>${label}</h3></div><div class="group">${list.map(p=>{
+      const x=R[p.key], ok=on(p.key), d=Math.round(x.last), left=RATED_AFTER-x.g;
+      return `<button class="line lb-row" data-action="profile" data-key="${esc(p.key)}"><span class="lb-rank">${ok?++n:"-"}</span>
+        <span class="line-main"><b>${esc(p.name)}${YOU(p.pid)}</b><small>${ok?`Last game <i class="${d>0?"pos":d<0?"neg":""}">${sgn(d)}</i>`:`Ranked after ${left} more game${left===1?"":"s"}`}</small></span>
+        <span class="lb-wins ${ok?"":"faint"}"><b>${Math.round(x.r)}</b></span></button>`}).join("")}</div>`:"";
+  }).join("");
+}
+function bidBoard(arch){
+  const list=bidding(arch,rosterName).sort((a,b)=>b.made/b.n-a.made/a.n||b.n-a.n);
+  if(!list.length) return `<p class="hint">No bids with a player's name on them ${season()==="all"?"yet":"in "+monthName(season())}.</p>`;
+  return `<div class="group">${list.map(p=>`<button class="line lb-row" data-action="profile" data-key="${esc(p.key)}">
+      <span class="line-main"><b>${esc(p.name)}${YOU(p.pid)}</b><small>${[`Won ${p.n} bid${p.n===1?"":"s"}`,...(p.avg==null?[]:["average "+dec(p.avg)])].join(", ")}${BID_STYLE[p.style]?`<br>${BID_STYLE[p.style]}`:""}</small></span>
+      <span class="lb-wins"><b>${pct(p.made,p.n)}</b><small>made</small></span></button>`).join("")}</div>
+    <p class="hint small">Averages use only the rounds where a bid was entered. High or safe shows after ${STYLE_AFTER} bids.</p>`;
+}
+/* The bidding part of a player's Tarneeb card. */
+function bidCard(b){
+  if(!b) return "";
+  const why={high:`Set on ${b.set} of ${b.n} bids.`,safe:`Set on ${b.set} of ${b.n} bids, with ${dec(b.spare)} tricks to spare when they make it.`,right:`Set on ${b.set} of ${b.n} bids.`,unsure:`Hardly ever set. Enter the bid on a few made rounds to see if there's room to bid higher.`}[b.style]
+    ||`Shows whether they bid too high or too safe after ${STYLE_AFTER} bids. ${b.n} so far.`;
+  return `<h4>Bidding</h4>${tilesHTML([[dec(b.avg),"average bid"],[dec(b.spare),"tricks to spare"],[dec(b.short),"short when set"]])}
+    <p>${BID_STYLE[b.style]?`<b>${BID_STYLE[b.style]}.</b> `:""}${why}</p>
+    <p class="hint small">A bid was entered on ${b.entered} of ${b.n} rounds, and the average uses those.${b.unnamed?` ${b.unnamed} older round${b.unnamed===1?" doesn't":"s don't"} say who bid, so ${b.unnamed===1?"it's":"they're"} left out.`:""}</p>`;
+}
+const tilesHTML=arr=>`<div class="tiles">${arr.map(([v,k])=>`<div><b>${v}</b><span>${k}</span></div>`).join("")}</div>`;
+const shortDate=ts=>{try{return new Date(ts).toLocaleDateString(undefined,{month:"short",day:"numeric",...(monthKey(ts).slice(0,4)===monthKey(Date.now()).slice(0,4)?{}:{year:"numeric"})})}catch(e){return ""}};
+/* The highest one reached in each kind, and how far the next one is. */
+function milestoneCard(p){
+  const all=milestones(p), started=all.filter(m=>m.got.length), next=all.filter(m=>!m.got.length);
+  const row=m=>{ const top=m.got.at(-1);
+    return `<div class="ms-row ${top?"":"todo"}"><span><b>${milestoneName(m.k,top?top.n:m.next)}</b><small>${top?shortDate(top.at)+(m.next?`, next at ${m.next}`:""):"Not yet"}</small></span><span class="ms-next">${top?m.have:`${m.have} of ${m.next}`}</span></div>`; };
+  return `<section class="pcard"><h3>Milestones</h3><div>${started.concat(next).map(row).join("")}</div></section>`;
+}
+/* The newest few across everyone. */
+function latestMilestones(){
+  const list=getStats(archiveList()).flatMap(p=>milestones(p).flatMap(m=>m.got.map(x=>({p,at:x.at,n:x.n,name:milestoneName(m.k,x.n)})))).sort((a,b)=>b.at-a.at||b.n-a.n).slice(0,4);
+  return list.length?`<div class="sec-head"><h3>Latest milestones</h3></div><div class="group">${list.map(x=>`<button class="line" data-action="profile" data-key="${esc(x.p.key)}"><span class="line-main"><b>${x.name}</b><small>${shortDate(x.at)}</small></span><span class="aw-who"><b>${esc(x.p.name)}</b></span></button>`).join("")}</div>`:"";
+}
+
 /* ---------- Hall of Shame ---------- */
 function hallView(){
-  const arch=seasonGames(), stats=getStats(arch), any=archiveList().length;
+  const arch=seasonGames(), stats=getStats(arch), any=archiveList().length, view=ui.lb||"wins";
   const head=pageHead("Hall of Shame",{ar:"لوحة الفضايح"});
   if(!any) return `<section class="page" aria-label="Hall of Shame">${head}<div class="blank"><p>No finished games yet. Everyone who plays one shows up here.</p><button class="go" data-action="nav-play">Start a game</button></div></section>`;
   const run=Object.fromEntries(getStats(archiveList()).map(p=>[p.key,streaks(p.recent).now]));
@@ -515,8 +564,9 @@ function hallView(){
   const tTable=tp.length?`<h4>Tarneeb</h4><div class="scroll"><table><thead><tr><th>Player</th><th>Games</th><th>Won</th><th>Win %</th><th>Bids</th><th>Made</th><th>Set</th><th>Kaboots</th></tr></thead><tbody>${tp.map(p=>`<tr>${who(p)}<td>${p.t.g}</td><td>${p.t.w}</td><td>${pct(p.t.w,p.t.g)}</td><td>${p.t.bids}</td><td>${p.t.made}</td><td>${p.t.set}</td><td>${p.t.kab}</td></tr>`).join("")}</tbody></table></div>`:"";
   const lTable=lp.length?`<h4>Likha</h4><div class="scroll"><table><thead><tr><th>Player</th><th>Games</th><th>Won</th><th>Owes tea</th><th>♠Q</th><th>♠Q×2</th><th>10♦</th><th>Pts/round</th></tr></thead><tbody>${lp.map(p=>`<tr>${who(p)}<td>${p.l.g}</td><td>${p.l.w}</td><td>${p.l.lo}</td><td>${p.l.q}</td><td>${p.l.qd}</td><td>${p.l.d}</td><td>${p.l.rounds?(p.l.pts/p.l.rounds).toFixed(1):"0"}</td></tr>`).join("")}</tbody></table></div>`:"";
   return `<section class="page wide" aria-label="Hall of Shame">${head}${seasonBar()}
-    <div class="cols"><div><div class="sec-head"><h3>Leaderboard</h3><small>${nT} Tarneeb, ${nL} Likha</small></div><div class="group">${board}</div></div>
-    <div><div class="sec-head"><h3>Awards</h3></div><div class="group">${awards}</div>
+    <div class="cols"><div><div class="mini-seg" role="group" aria-label="Leaderboard">${[["wins","Wins"],["rating","Ratings"],["bids","Bidding"]].map(([k,l])=>`<button data-action="lb" data-k="${k}" aria-pressed="${view===k}">${l}</button>`).join("")}</div>
+      ${view==="rating"?ratingBoard():view==="bids"?bidBoard(arch):`<div class="sec-head"><h3>Leaderboard</h3><small>${nT} Tarneeb, ${nL} Likha</small></div><div class="group">${board}</div>`}</div>
+    <div><div class="sec-head"><h3>Awards</h3></div><div class="group">${awards}</div>${latestMilestones()}
       <button class="ghost full" data-action="recap">Night recap</button></div></div>
     <details><summary>Full stats tables</summary>${tTable}${lTable}</details>
   </section>`;
@@ -694,14 +744,15 @@ function profileView(){
   const t=st.t, l=st.l, nameIn=k=>(stats.find(x=>x.key===k)||{}).name||"?";
   const list=m=>Object.values(m).map(x=>({...x,name:nameIn(x.key)})).sort((a,b)=>b.g-a.g||b.w-a.w);
   const recRows=(title,rows)=>rows.length?`<h4>${title}</h4><div class="pt-list">${rows.map(m=>`<div class="pt-row"><span>${esc(m.name)}</span><span class="pt-bar" aria-hidden="true"><i style="width:${m.w/m.g*100}%"></i></span><span>${m.w} of ${m.g}</span></div>`).join("")}</div>`:"";
-  const tiles=arr=>`<div class="tiles">${arr.map(([v,k])=>`<div><b>${v}</b><span>${k}</span></div>`).join("")}</div>`;
-  const dateFmt=ts=>{try{return new Date(ts).toLocaleDateString(undefined,{month:"short",day:"numeric"})}catch(e){return ""}};
+  const tiles=tilesHTML, dateFmt=shortDate;
+  const rated=g=>{const x=ratingTable(archiveList(),g)[ui.key]; return x?`<span>Rating <b>${Math.round(x.r)}</b>${x.g<RATED_AFTER?" so far":""}</span>`:""};
   const recent=st.recent.slice().sort((a,b)=>b.at-a.at).slice(0,10), g=t.g+l.g, w=t.w+l.w;
   return `<section class="page wide" aria-label="${esc(name)}">${head}
     <div class="headline"><p><b>${w}</b> won of ${g}</p>${run&&run.best>1?`<p>${run.now>1?`<span class="pos">${run.now} in a row now.</span> `:""}Best run ${run.best}</p>`:""}</div>
     <div class="cols">
-    ${t.g?`<section class="pcard"><h3>Tarneeb</h3>${tiles([[pct(t.w,t.g),"games won"],[pct(t.made,t.bids),"bids made"],[t.set,"times set"],[t.g,"games"],[t.bids,"bids"],[t.kab,"kaboots"]])}${recRows("With",list(t.partners))}${recRows("Against",list(t.vs))}</section>`:""}
-    ${l.g?`<section class="pcard"><h3>Likha</h3>${tiles([[pct(l.w,l.g),"games won"],[l.rounds?(l.pts/l.rounds).toFixed(1):"0","points a round"],[l.lo,"owed the tea"],[l.g,"games"],[l.q,"Queens eaten"],[l.d,"10♦ taken"]])}${recRows("Against",list(l.vs))}</section>`:""}
+    ${t.g?`<section class="pcard"><div class="pc-head"><h3>Tarneeb</h3>${rated("t")}</div>${tiles([[pct(t.w,t.g),"games won"],[pct(t.made,t.bids),"bids made"],[t.set,"times set"],[t.g,"games"],[t.bids,"bids"],[t.kab,"kaboots"]])}${bidCard(bidding(seasonGames(),rosterName).find(b=>b.key===ui.key))}${recRows("With",list(t.partners))}${recRows("Against",list(t.vs))}</section>`:""}
+    ${l.g?`<section class="pcard"><div class="pc-head"><h3>Likha</h3>${rated("l")}</div>${tiles([[pct(l.w,l.g),"games won"],[l.rounds?(l.pts/l.rounds).toFixed(1):"0","points a round"],[l.lo,"owed the tea"],[l.g,"games"],[l.q,"Queens eaten"],[l.d,"10♦ taken"]])}${recRows("Against",list(l.vs))}</section>`:""}
+    ${milestoneCard(ever)}
     <section class="pcard"><h3>Recent games</h3><div class="recent">${recent.map(r=>`<div class="rc-row"><span class="rc-res ${r.won?"pos":r.lost?"negv":""}">${r.won?"Won":r.g==="l"&&!r.lost?"Played":"Lost"}</span><span>${r.g==="t"?"Tarneeb":"Likha"}${r.g==="t"&&r.mate?` with ${esc(nameIn(r.mate))}`:""}<small>${dateFmt(r.at)}</small></span><b>${r.score==null?"":r.g==="t"?`${fmt(r.score)} to ${fmt(r.other)}`:r.score+" pts"}</b></div>`).join("")}</div></section>
     </div></section>`;
 }
@@ -1007,8 +1058,9 @@ function clockHTML(){
     ${seg("Seconds","clockDur",[[15,"15"],[30,"30"],[45,"45"],[60,"60"]],S.clockDur,"clockdur")}
     <div class="row end"><button class="ghost" data-action="close">Cancel</button></div>`;
 }
-function showWin(title,sub,line){
+function showWin(title,sub,miles){
   openModal(`<p class="hint">Game over</p><h2>${esc(title)}</h2><p class="sub">${esc(sub)}</p>
+    ${miles&&miles.length?`<div class="win-miles"><h3>Milestones</h3>${miles.map(([n,l])=>`<p><b>${esc(n)}</b> ${esc(l)}</p>`).join("")}</div>`:""}
     <button class="go" data-action="rematch">Rematch</button>
     <div class="two"><button class="ghost" data-action="recap">Night recap</button><button class="ghost" data-action="close">See the board</button></div>`,"win");
   SFX.win(); confetti(220);
@@ -1303,6 +1355,7 @@ document.addEventListener("click",ev=>{
     case "edit-round": openEdit(v); break;
     case "edit-save": finishEdit(false); break;
     case "edit-delete": if(edit.sure) finishEdit(true); else {edit.sure=true; openModal(editHTML(),"edit")} break;
+    case "lb": ui.lb=el.dataset.k; SFX.tap(); render(); break;
     case "season": SEASON=el.dataset.k; SFX.tap(); { const x=document.querySelector(".season").scrollLeft; render(); const b=document.querySelector(".season"); if(b) b.scrollLeft=x; } break;
     case "tables": openModal(tablesHTML(),"tables"); break;
     case "table-go": closeSheet(); if(el.dataset.t===TABLE) render(); else switchTable(el.dataset.t); break;
