@@ -102,3 +102,11 @@ test("tournament: Likha partners sit across from each other", () => {
   assert.equal(r.w, m.b);
   eq(r.score, [110, 30]);
 });
+
+test("sides: 400 and Trix partners count in tournaments, a Trix draw is played again", () => {
+  const f = { g: "f", at: t0, pids: [["p_a", "p_b"], ["p_c", "p_d"]], players: [["a", "b"], ["c", "d"]], w: 0, final: [41, 1, 30, 20] };
+  eq(L.sidesOf(f), { teams: [["p_a", "p_b"], ["p_c", "p_d"]], w: 0, score: [42, 50], margin: -8 });
+  const x = (win, final) => ({ g: "x", at: t0, pids: ["p_a", "p_b", "p_c", "p_d"], players: ["a", "b", "c", "d"], final, over: { partners: true, win, lose: [] } });
+  eq(L.sidesOf(x([1, 3], [-100, 50, 0, 50])), { teams: [["p_a", "p_c"], ["p_b", "p_d"]], w: 1, score: [-100, 100], margin: 200 });
+  assert.equal(L.sidesOf(x([], [0, 0, 0, 0])), null);
+});

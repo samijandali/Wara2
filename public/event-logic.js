@@ -7,10 +7,11 @@ function sidesOf(a){
   const f=a.final||[];
   if(a.g==="t") return {teams:seatsOf(a).map(t=>t.map(x=>x.key)),w:a.w,score:[f[0],f[1]],margin:Math.abs(f[0]-f[1])||0};
   if(a.g==="f"){ // Tarneeb 400: four scores, two teams
-    const p=f.flat(), score=[p[0]+p[1],p[2]+p[3]];
-    return {teams:seatsOf(a).map(t=>t.map(x=>x.key)),w:a.w,score,margin:Math.abs(score[0]-score[1])||0};
+    const score=[f[0]+f[1],f[2]+f[3]]; // whoever got to 41 won, so the winners can have fewer points between them
+    return {teams:seatsOf(a).map(t=>t.map(x=>x.key)),w:a.w,score,margin:score[a.w]-score[1-a.w]||0};
   }
-  if(a.g==="x"&&(a.over||{}).partners){ // Trix: over.win is a list of seats
+  if(a.g==="x"&&(a.over||{}).partners){ // Trix: over.win is a list of seats, empty for a draw
+    if(!a.over.win.length) return null;
     const k=seatsOf(a).map(x=>x.key), score=[f[0]+f[2],f[1]+f[3]];
     return {teams:[[k[0],k[2]],[k[1],k[3]]],w:a.over.win.includes(0)?0:1,score,margin:Math.abs(score[0]-score[1])||0};
   }

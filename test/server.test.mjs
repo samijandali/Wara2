@@ -204,7 +204,9 @@ test("archive: add, list, delete, wipe", async () => {
   const rec = { g: "t", at: 1, teams: ["A", "B"], pids: [["p_a", "p_b"], ["p_c", "p_d"]], players: [["a", "b"], ["c", "d"]], rounds: [], w: 0 };
   assert.equal((await call("/api/archive/g123abc", { method: "PUT", body: JSON.stringify(rec) })).status, 200);
   assert.equal((await call("/api/archive/bad%20id", { method: "PUT", body: JSON.stringify(rec) })).status, 400);
-  assert.equal((await call("/api/archive/g999zzz", { method: "PUT", body: JSON.stringify({ g: "x" }) })).status, 400);
+  assert.equal((await call("/api/archive/g999zzz", { method: "PUT", body: JSON.stringify({ g: "z" }) })).status, 400);
+  for (const g of ["f", "x"]) assert.equal((await call("/api/archive/gnew" + g, { method: "PUT", body: JSON.stringify({ g, rounds: [] }) })).status, 200, "400 and Trix games are kept");
+  for (const g of ["f", "x"]) await call("/api/archive/gnew" + g, { method: "DELETE" });
   const list = await (await call("/api/archive")).json();
   assert.equal(list.length, 1);
   assert.deepEqual(list[0].pids, rec.pids);

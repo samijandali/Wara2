@@ -133,14 +133,12 @@ main{padding:calc(12px + env(safe-area-inset-top)) calc(14px + env(safe-area-ins
 .rs-scores div{min-width:0}
 .rs-scores span{display:block;color:var(--c);font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .rs-scores b{font:400 2.2rem/1 var(--display)}
-/* two playing cards, a suit in opposite corners like the real thing */
+/* one card a game, with a picture of what the game is about */
 .pick{display:grid;grid-template-columns:1fr 1fr;gap:12px}
-.game-card{display:grid;grid-template-rows:auto 1fr auto auto auto;justify-items:center;background:var(--cream);color:var(--ink);border-radius:14px;padding:10px 12px;min-height:216px;transition:transform .15s}
+.game-card{display:flex;flex-direction:column;align-items:center;background:var(--cream);color:var(--ink);border-radius:16px;padding:6px 6px 8px;text-align:center;min-width:0;transition:transform .15s}
 .game-card:active{transform:scale(.98)}
-.game-card i{font:normal 1.9rem/1 "Segoe UI Symbol","Apple Symbols","DejaVu Sans",serif;justify-self:start}
-.game-card i:last-child{justify-self:end;transform:rotate(180deg)}
-.game-card.likha i{color:#c22f1b}
-.game-card span{align-self:end;font:400 2.5rem/1.1 var(--display)}
+.art{display:block;width:100%;height:auto;background:#1a4a3d;border-radius:11px}
+.game-card span{font:400 1.8rem/1.1 var(--display);margin-top:8px}
 .game-card b{font:400 1.35rem/1.1 var(--display)}
 .game-card small{color:#4a5f5c;font-weight:600}
 
@@ -278,6 +276,38 @@ main{padding:calc(12px + env(safe-area-inset-top)) calc(14px + env(safe-area-ins
 .stepper i{font:normal .95rem/1 "Segoe UI Symbol","Apple Symbols",serif;color:var(--red);margin-left:3px}
 .toggle{min-height:44px;padding:2px 8px 0;border-radius:var(--r);background:var(--raised);font-weight:700;font-size:.92rem;white-space:nowrap}
 .toggle.on{background:var(--red);color:var(--ink)}
+/* 400 and Trix */
+.lp-btns.bid{grid-template-columns:2fr 1fr}
+.lp-btns.count{grid-template-columns:3fr 1.2fr}
+.lp.slim{display:grid;grid-template-columns:minmax(0,1fr) minmax(0,2.4fr);gap:8px;align-items:center;padding:6px 8px}
+.slim .lp-top{display:block;padding:0 0 0 2px;min-width:0}
+.slim .lp-top b{display:block}
+.slim .lp-top span{margin:0;font-size:1.05rem;color:var(--muted)}
+.grid4 .chip{min-height:44px}
+.lp-btns .miss.on{background:var(--red);color:var(--ink)}
+.waiting{background:var(--deep);color:#ffd6cf;border-radius:var(--r);padding:8px 12px 6px;font-weight:600}
+.names,.grid4,.cons{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:6px}
+.cons{grid-template-columns:repeat(5,minmax(0,1fr))}
+.chip.nm{padding:2px 4px 0;font:700 .95rem/1.1 var(--body);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;box-shadow:inset 0 -3px 0 var(--c)}
+.chip:disabled,.con:disabled{opacity:.35}
+.chip.on.nm,.chip.on.place{background:var(--c)}
+.chip.place{display:flex;align-items:center;justify-content:space-between;gap:6px;min-height:56px;box-shadow:inset 0 -3px 0 var(--c)}
+.chip.place span{overflow:hidden;text-overflow:ellipsis}
+.chip.place small{flex:none;font-weight:700}
+.con{min-height:56px;border-radius:10px;background:var(--raised);min-width:0}
+.con b{display:block;font:400 1.35rem/1.1 var(--display)}
+.con small{display:block;font-weight:700;font-size:.8rem;line-height:1.1}
+.con.red b,.grid4 .red i{color:#ffb3a6}
+.con.on{background:var(--cream);color:var(--ink)}
+.con.on.red b,.grid4 .on.red i{color:#b32a17}
+.grid4 i{font-style:normal}
+.heads small{font-weight:700;text-align:center;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.grid4 .toggle{padding-inline:2px}
+.quad.long b{font-size:1.6rem}
+.side-name{color:var(--c);padding:2px 2px 0}
+.rd-wrap{grid-column:2/4;min-width:0}
+.rd-wrap>span:first-child small{display:inline}
+.rd-wrap .rd-four{margin-top:4px}
 /* result of the round and the save button, always in reach of a thumb */
 .dock{position:sticky;bottom:calc(var(--nav) + var(--safe-b));z-index:4;margin:auto -14px -16px;padding:8px 14px 12px;background:var(--bg);box-shadow:0 -1px 0 var(--rule);display:flex;flex-direction:column;gap:8px}
 .msg{display:flex;align-items:baseline;gap:8px;min-height:24px;font-weight:600;color:var(--muted);line-height:1.2}
@@ -437,7 +467,6 @@ summary::after{content:"+";margin-left:8px;font-size:1.3rem}
   .modal{place-items:center;padding:24px}
   .sheet{width:min(560px,100%);border-radius:22px;padding:24px;max-height:100%}
   .clock{inset:auto 24px 24px auto;min-width:340px}
-  .game-card{min-height:280px}
   .people{grid-template-columns:repeat(3,1fr)}
   .bracket{flex-direction:row;gap:20px;overflow-x:auto;padding-bottom:4px}
   .bracket section{flex:1 1 0;min-width:220px}
@@ -445,6 +474,7 @@ summary::after{content:"+";margin-left:8px;font-size:1.3rem}
   .bracket.rr{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr))}
   .cup .resume,.cup>.ghost{max-width:620px}
   .cup>.ghost{align-self:flex-start;width:auto}
+  .pick{grid-template-columns:repeat(4,minmax(0,1fr))}
   /* board */
   .m-remote main{overflow:auto}
   .in-game:not(.m-remote) main{display:grid;gap:20px;grid-template-columns:minmax(0,1fr) minmax(330px,400px);padding:20px 24px}
@@ -488,6 +518,15 @@ summary::after{content:"+";margin-left:8px;font-size:1.3rem}
   .pointer{width:64px;margin:20px 0;color:var(--saffron)}
   .ptot{display:flex;flex-wrap:wrap;gap:4px 14px;justify-content:center;font-weight:700}
   .ptot span{color:var(--c)}
+  .left{display:flex;flex-wrap:wrap;gap:0 12px;justify-content:center;margin:6px 0;font-weight:700}
+  .left .done{text-decoration:line-through;opacity:.5}
+  .duo{display:grid;grid-template-columns:repeat(2,minmax(0,1fr));gap:16px}
+  .duo h4{margin:0;color:var(--c);font:400 1.5rem/1.1 var(--display);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+  .lead .duo h4{color:var(--ink)}
+  .duo .tm-score>b,.m-tv .teams .duo .tm-score>b{font-size:clamp(3.500rem,7.500vw,9rem)}
+  .board .waiting{margin-top:12px}
+  aside .con,aside .chip.nm{background-color:var(--raised)}
+  aside .con.on{background:var(--cream)}aside .chip.nm.on{background:var(--c)}
 }
 /* Tablets held upright: the board on top, the pad under it */
 @media (min-width:720px) and (max-width:1000px){
@@ -511,6 +550,7 @@ summary::after{content:"+";margin-left:8px;font-size:1.3rem}
   .m-tv .teams .tm-who{font-size:1.5rem}
   .m-tv .teams .tm-state{font-size:1.8rem}
   .m-tv .seat .tm-score>b{font-size:min(13vh,8vw)}
+  .m-tv .duo h4{font-size:2.2rem}
   .m-tv .history.split{display:grid;grid-template-columns:minmax(0,1.3fr) minmax(0,1fr);gap:24px}
   .m-tv td.ed,.m-tv .you{display:none}
   .start.with-join{max-width:1100px;display:grid;grid-template-columns:minmax(0,1fr) minmax(240px,340px);gap:32px;align-items:start}

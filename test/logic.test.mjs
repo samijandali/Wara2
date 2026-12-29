@@ -173,3 +173,74 @@ test("milestones: the ones a game brought, for the win screen", () => {
   eq(L.newMilestones(arch, "g4", names), [{ key: A, name: "A", labels: ["5 wins in a row"] }, { key: B, name: "B", labels: ["5 wins in a row"] }]);
   eq(L.newMilestones(arch, "g2", names), []);
 });
+
+const F = { target: 41, miss: "worth" };
+const fr = (b, m = [1, 1, 1, 1], scores = [0, 0, 0, 0], s = F) => L.fRound({ b, m }, s, scores);
+
+test("400: what bids are worth, made and missed", () => {
+  eq([2, 3, 4, 5, 6, 7, 8, 9, 10, 13].map((b) => L.fWorth(b, 0)), [2, 3, 4, 10, 12, 14, 16, 27, 40, 40]);
+  eq([4, 5, 6, 7].map((b) => L.fWorth(b, 30)), [4, 5, 6, 14], "fives and sixes count single from 30");
+  eq(fr([5, 2, 2, 4], [0, 1, 1, 1]).d, [-10, 2, 2, 4]);
+  eq(fr([5, 2, 2, 4], [0, 1, 1, 1], [0, 0, 0, 0], { ...F, miss: "bid" }).d, [-5, 2, 2, 4]);
+});
+
+test("400: bids that can't be right are refused", () => {
+  assert.equal(L.fProblem({ b: [null, null, null, null], m: [1, 1, 1, 1] }, [0, 0, 0, 0]), "low", "untouched bids are 2 each");
+  assert.equal(L.fProblem({ b: [5, 5, 2, 2], m: [1, 1, 1, 1] }, [0, 0, 0, 0]), "many", "14 made tricks out of 13");
+  assert.equal(L.fProblem({ b: [3, 3, 3, 3], m: [0, 0, 0, 0] }, [0, 0, 0, 0]), "none");
+  assert.equal(L.fProblem({ b: [3, 3, 3, 2], m: [1, 1, 1, 1] }, [0, 0, 0, 0]), null);
+  assert.equal(L.fProblem({ b: [3, 3, 3, 2], m: [1, 1, 1, 1] }, [31, 0, 0, 0]), "low", "12 needed once someone has 30");
+  eq(L.fBids({ b: [null, null, null, null] }, [50, 40, 30, 29]), [5, 4, 3, 2]);
+});
+
+test("400: who wins, and fixing an early round changes later ones", () => {
+  const at = (a, b, c, d) => [{ b: [], m: [], d: [a, b, c, d] }];
+  assert.equal(L.fOutcome(at(45, 0, 3, 3), F), null, "partner has to be above zero");
+  eq(L.fOutcome(at(45, 1, 3, 3), F), { w: 0 });
+  assert.equal(L.fOutcome(at(45, 1, 42, 3), F), null, "both there: on to 51");
+  eq(L.fOutcome(at(45, 1, 52, 3), F), { w: 1 });
+  const rounds = [fr([9, 2, 2, 2], [1, 0, 1, 1]), fr([5, 2, 2, 2])];
+  eq(L.fSum(L.fReplay(rounds)), [37, 0, 4, 4]);
+  const later = [{ ...rounds[0], b: [10, 2, 2, 2] }, rounds[1]];
+  eq(L.fReplay(later)[1].d, [5, 2, 2, 2], "at 40 a five is worth 5");
+});
+
+const X = (o) => L.xRound({ ...L.xBlank(), k: 0, ...o });
+test("trix: every contract", () => {
+  eq(X({ c: "k", kt: 2 }).p, [0, 0, -75, 0]);
+  eq(X({ c: "k", kt: 2, kb: 1 }).p, [0, 75, -150, 0]);
+  eq(X({ c: "k", kt: 2, kb: 2 }).p, [0, 0, -75, 0], "taking your own doubled king");
+  eq(X({ c: "q", qt: [0, 0, 1, 3], qb: [null, 2, null, null] }).p, [-75, -25, 25, -25]);
+  eq(X({ c: "d", n: [13, 0, 0, 0] }).p, [-130, 0, 0, 0]);
+  eq(X({ c: "t", n: [4, 4, 5, 0] }).p, [-60, -60, -75, 0]);
+  eq(X({ c: "x", o: [3, 1, 0, 2] }).p, [100, 150, 50, 200]);
+  for (const bad of [{ c: "k" }, { c: "q", qt: [0, 0, 1, null] }, { c: "k", kt: 1, kb: -1 }, { c: "d", n: [1, 0, 0, 0] }, { c: "x", o: [1, 2] }, { c: null }]) assert.equal(X(bad), null);
+  const r = X({ c: "q", qt: [0, 0, 1, 3], qb: [null, 2, null, null] });
+  eq(L.xRound(L.xEntryOf(r)), JSON.parse(JSON.stringify(r)), "editing without changes changes nothing");
+});
+
+test("trix: kingdoms pass on, a deleted round comes back, highest wins", () => {
+  const full = (k) => [X({ k, c: "k", kt: 0 }), X({ k, c: "q", qt: [0, 0, 0, 0] }), X({ k, c: "d", n: [13, 0, 0, 0] }), X({ k, c: "t", n: [13, 0, 0, 0] }), X({ k, c: "x", o: [1, 2, 3, 0] })];
+  const all = [2, 3, 0, 1].flatMap(full);
+  eq(L.xNext([]), { k: null, left: ["k", "q", "d", "t", "x"] });
+  eq(L.xNext(all.slice(0, 2)), { k: 2, left: ["d", "t", "x"] });
+  assert.equal(L.xNext(all.slice(0, 5)).k, 3);
+  eq(L.xNext(all.slice(0, 8).filter((_, i) => i !== 1)), { k: 2, left: ["q"] });
+  assert.equal(L.xSum(all).reduce((a, b) => a + b), 0, "a full game adds up to zero");
+  assert.equal(L.xOutcome(all.slice(1), {}), null);
+  eq(L.xOutcome(all, {}), { win: [1], lose: [0] });
+  eq(L.xOutcome(all, { partners: true }).win, [1, 3]);
+});
+
+test("stats, fair teams and the recap count 400 and trix", () => {
+  const f = { id: "g5", g: "f", at: t0, pids: [[A, B], [C, D]], players: [["A", "B"], ["C", "D"]], w: 0, final: [41, 3, 8, 9], rounds: [fr([5, 2, 2, 2], [1, 0, 1, 1])] };
+  const x = { id: "g6", g: "x", at: t0 + 1, pids: [A, B, C, D], players: ["A", "B", "C", "D"], over: { win: [0], lose: [3] }, final: [300, 50, 50, -400], rounds: [X({ c: "k", kt: 3 }), X({ c: "x", o: [0, 1, 2, 3] })] };
+  const by = Object.fromEntries(L.computeStats([f, x], names).map((p) => [p.name, p]));
+  eq(L.played(by.A), { g: 2, w: 2 });
+  eq([by.B.f.bids, by.B.f.made, by.A.f.best], [1, 0, 5]);
+  eq([by.D.x.k, by.A.x.first, by.D.x.lo], [1, 1, 1]);
+  assert.ok(L.ratings([x], "x")[A] > 1000 && L.ratings([f], "f")[C] < 1000);
+  const rc = L.nightRecap([f, x], names);
+  assert.equal(rc.table[0].name, "A");
+  eq(rc.pair.names, ["A", "B"]);
+});

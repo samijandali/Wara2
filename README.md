@@ -2,12 +2,14 @@
 
 Live at https://wara2.samijandali.com (password protected).
 
-Scoreboard for Tarneeb and Likha nights. The board goes up on the TV, and your phone is the remote.
+Scoreboard for Tarneeb, Likha, Tarneeb 400 and Trix nights. The board goes up on the TV, and your phone is the remote.
 
 - **Behind a password:** one shared password for your crew. Each device signs in once.
 - **Players, not names:** pick everyone from one shared list when you set up a game. Stats follow each person, whoever they partner with: wins, bids made, sets, kaboots, best partner, Queens eaten. Each phone says who's holding it, for My stats.
 - **Tarneeb:** two teams of two, bids 7 to 13. Tap the bidder and the tricks they took. Add the bid only when they got set. The whole round fits on one phone screen.
 - **Likha:** four seats around a table, the Queen of ♠ and 10♦ (with doubling), one row a player for everything they took, a "Rest" button for the remaining hearts, lowest score wins.
+- **Tarneeb 400:** everyone bids for themselves and hearts are always trump. One row a player: set the bid, tap Missed for whoever didn't make it. First to 41 wins, as long as their partner is above zero.
+- **Trix:** four kingdoms of five contracts, 20 rounds, highest score wins. The app keeps track of whose kingdom it is and which contracts are left, and handles doubled Kings and Queens.
 - **Phone as the remote:** open the same address on the laptop plugged into the TV and on your phones. Every round shows up on every screen right away.
 - **Made for phones:** installs to the Home Screen and opens full screen. It keeps the screen awake during a game, vibrates on Android, works offline, and catches up when it's back online.
 - **Quick start:** "Same crew as last time?" deals a new game in one tap, with your house rules remembered.
@@ -64,6 +66,7 @@ Laptop shortcuts: **U** undo, **C** shot clock, **F** full screen.
 server.js            Node http server: static files, JSON API, Server-Sent Events
 public/index.html    App shell
 public/app.js        The app (no framework, no build step)
+public/games.js      The list of games, the Tarneeb 400 and Trix screens, and the game pictures
 public/logic.js      Scoring rules, stats, fair teams and the night recap (pure functions)
 public/event-logic.js  Game night rotation, brackets and round robins (pure functions)
 public/event-views.js  The game night and tournament pages

@@ -232,7 +232,7 @@ button:active{background:#e3d5b8}
 </style></head><body><main>
 <img src="/icons/icon-192.png" alt="">
 <h1>Wara2 <span>ورق</span></h1>
-<p>Scores for Tarneeb and Likha.</p>
+<p>Scores for Tarneeb, Likha, 400 and Trix.</p>
 ${error ? `<div class="err" role="alert">${error}</div>` : ""}
 <form method="post" action="/login"><input type="hidden" name="next" value="${escAttr(next)}">
 <label>Password<input type="password" name="password" autocomplete="current-password" required autofocus></label>
@@ -298,10 +298,13 @@ const presence = () => ({ ids: [...new Set([...clients.values()].map((c) => c.me
 
 /* ---------- Tables ---------- */
 
+// Where each game keeps its state. Finished games are saved with the same letter.
+const STATE_KEY = { tarneeb: "t", likha: "l", tarneeb400: "f", trix: "x" };
+
 // What other screens need to know about a table without loading its whole game.
 function tableSummary(t) {
   const s = t.state;
-  const g = s ? (s.game === "likha" ? s.l : s.t) : null;
+  const g = s ? s[STATE_KEY[s.game] || "t"] : null;
   const rounds = g && Array.isArray(g.rounds) ? g.rounds : [];
   const open = Boolean(g) && !g.over;
   return {
@@ -590,7 +593,7 @@ async function handleApi(req, res, url) {
     if (!ID_RE.test(id)) return json(res, 400, { error: "Bad game id" });
     if (req.method === "PUT") {
       const rec = await readBody(req);
-      if (!isObj(rec) || (rec.g !== "t" && rec.g !== "l")) {
+      if (!isObj(rec) || !Object.values(STATE_KEY).includes(rec.g)) {
         return json(res, 400, { error: "Expected a finished game record" });
       }
       if (!archive[id] && Object.keys(archive).length >= MAX_ARCHIVE) {

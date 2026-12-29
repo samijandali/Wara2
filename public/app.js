@@ -1,5 +1,5 @@
 /* Shown under More, and by /api/health. Keep it the same as package.json. */
-const VERSION="2.3.0";
+const VERSION="2.4.0";
 
 /* ---------- Copy ---------- */
 const TEAM_NAMES=["Yalla Habibi FC","The Overbidders","Abu Kaboot & Sons","Team Inshallah","The Tarneeb Mafia","Za'atar Assassins","Teta's Favorites","Shawarma Superstars","Kaak Kings","Card Sharks of Beirut","Wallah Kenna Rab7anin","Team Ma Ba3ref","El Arguile Gang","Khalas Crew","Hummus Among Us","Allo? Kaboot?","Sare2in el Tricks","Set Again FC","Wara2 Ammo","Manou2che Mafia"];
@@ -20,7 +20,9 @@ function defaults(){
   return {
     v:2, rev:0, game:"tarneeb", fx:null, clock:null, clockDur:30,
     t:{gid:newId(),teams:["Yalla Habibi FC","The Overbidders"],players:[["",""],["",""]],rounds:[],s:{target:41,mode:"tricks",opp:true,kaboot:"normal"},wins:[0,0],e:{b:null,p:null,bid:null,tr:null},over:null},
-    l:{gid:newId(),players:["","","",""],rounds:[],s:{target:101,partners:false,dir:"ccw"},wins:[0,0,0,0],losses:[0,0,0,0],e:{q:null,qd:false,d:null,dd:false,h:[0,0,0,0]},over:null}
+    l:{gid:newId(),players:["","","",""],rounds:[],s:{target:101,partners:false,dir:"ccw"},wins:[0,0,0,0],losses:[0,0,0,0],e:{q:null,qd:false,d:null,dd:false,h:[0,0,0,0]},over:null},
+    f:{gid:newId(),players:[["",""],["",""]],rounds:[],s:{target:41,miss:"worth"},wins:[0,0],e:GAMES.tarneeb400.blank(),over:null},
+    x:{gid:newId(),players:["","","",""],rounds:[],s:{dbl:true,partners:false,dir:"ccw"},wins:[0,0,0,0],losses:[0,0,0,0],e:GAMES.trix.blank(),over:null}
   };
 }
 function merge(saved){
@@ -29,8 +31,10 @@ function merge(saved){
   const out={...d,...saved,
     t:{...d.t,...saved.t,s:{...d.t.s,...(saved.t.s||{})},e:{...d.t.e,...(saved.t.e||{})}},
     l:{...d.l,...saved.l,s:{...d.l.s,...(saved.l.s||{})},e:{...d.l.e,...(saved.l.e||{})}}};
+  // games saved before these two existed don't have them
+  for(const k of ["f","x"]){ const g=saved[k]||{}; out[k]={...d[k],...g,s:{...d[k].s,...(g.s||{})},e:{...d[k].e,...(g.e||{})}}; }
   if(!Array.isArray(out.t.players)||out.t.players.length!==2) out.t.players=d.t.players;
-  if(!["tarneeb","likha"].includes(out.game)) out.game="tarneeb";
+  if(!GAMES[out.game]) out.game="tarneeb";
   delete out.sound;
   return out;
 }
@@ -44,7 +48,7 @@ let localArchive=[];
 let flash=null;
 /* Per-screen view: every open lands on the start screen; the game itself is shared. */
 let ui={screen:"start",pick:null}, draft=null, atBoard=false;
-const inProgress=()=>{const G=S.game==="likha"?S.l:S.t;return !G.over&&(G.rounds.length>0||Date.now()-(S.dealtAt||0)<6*3600e3)};
+const inProgress=()=>{const G=gameNow();return !G.over&&(G.rounds.length>0||Date.now()-(S.dealtAt||0)<6*3600e3)};
 /* ---------- Players ----------
    The player list lives on the server. Games store player ids, so stats follow
    a person through renames and whoever they partner with. */
@@ -65,14 +69,15 @@ async function addPlayer(name){
 }
 
 function makeDraft(g){
-  const keep=x=>{const p=playerById(x);return p&&!p.hidden?x:""};
-  const T=S.t.players.map(p=>p.map(keep)), L=S.l.players.map(keep);
-  // nobody has sat down for this game yet: start from the four who played the other one
-  if(g==="tarneeb") return {g,teams:[...S.t.teams],players:T.flat().some(Boolean)?T:[[L[0],L[2]],[L[1],L[3]]],s:{...S.t.s}};
-  return {g,players:L.some(Boolean)?L:[T[0][0],T[1][0],T[0][1],T[1][1]],s:{...S.l.s}};
+  const keep=x=>{const p=playerById(x);return p&&!p.hidden?x:""}, D=GAMES[g], own=S[D.k];
+  // the four seats in order around the table, partners across from each other
+  const around=d=>{const p=S[d.k].players; return (d.pairs?[p[0][0],p[1][0],p[0][1],p[1][1]]:p).map(keep)};
+  // nobody has sat down for this game yet: start from the four who played another one
+  const seats=[D,def(),...Object.values(GAMES)].map(around).find(p=>p.some(Boolean))||["","","",""];
+  return {g,...(own.teams?{teams:[...own.teams]}:{}),players:D.pairs?[[seats[0],seats[2]],[seats[1],seats[3]]]:seats,s:{...own.s}};
 }
-/* Seats in the setup form: "tp-<team>-<n>" for Tarneeb, "l-<seat>" for Likha. */
-const slotKeys=d=>d.g==="tarneeb"?["tp-0-0","tp-0-1","tp-1-0","tp-1-1"]:["l-0","l-1","l-2","l-3"];
+/* Seats in the setup form: "tp-<team>-<n>" for Tarneeb and 400, "l-<seat>" for Likha and Trix. */
+const slotKeys=d=>GAMES[d.g].pairs?["tp-0-0","tp-0-1","tp-1-0","tp-1-1"]:["l-0","l-1","l-2","l-3"];
 function getSlot(d,k){const p=k.split("-");return (p[0]==="tp"?d.players[+p[1]][+p[2]]:d.players[+p[1]])||""}
 function setSlot(d,k,v){const p=k.split("-");if(p[0]==="tp")d.players[+p[1]][+p[2]]=v;else d.players[+p[1]]=v}
 const draftReady=d=>{const ids=slotKeys(d).map(k=>getSlot(d,k)).filter(Boolean);return ids.length===4&&new Set(ids).size===4};
@@ -82,11 +87,11 @@ function shuffleDraft(){
   for(let i=names.length-1;i>0;i--){const j=Math.floor(Math.random()*(i+1));[names[i],names[j]]=[names[j],names[i]]}
   keys.forEach((k,i)=>setSlot(draft,k,names[i]));
 }
-/* Closest match from everyone's ratings. Likha partners sit across from each other. */
+/* Closest match from everyone's ratings. Likha and Trix partners sit across from each other. */
 function fairDraft(){
-  const isT=draft.g==="tarneeb", ids=slotKeys(draft).map(k=>getSlot(draft,k));
-  const arch=archiveList(), R=ratings(arch,isT?"t":"l"), f=fairSplit(ids,R);
-  if(isT) draft.players=f.teams.map(t=>[...t]);
+  const D=GAMES[draft.g], ids=slotKeys(draft).map(k=>getSlot(draft,k));
+  const arch=archiveList(), R=ratings(arch,D.k), f=fairSplit(ids,R);
+  if(D.pairs) draft.players=f.teams.map(t=>[...t]);
   else draft.players=[f.teams[0][0],f.teams[1][0],f.teams[0][1],f.teams[1][1]];
   if(!ids.some(id=>R[id]!=null)) return "Nobody here has finished a game yet, so this one is a random draw.";
   const a=Math.round(f.chance*100), nm=t=>t.map(nameOf).join(" & ");
@@ -94,20 +99,15 @@ function fairDraft(){
 }
 function startGame(){
   const d=draft; if(!d||!draftReady(d)) return;
-  if(d.g==="tarneeb"){
-    S.t.teams=d.teams.map((n,i)=>n.trim()||"Team "+(i+1)); S.t.players=d.players.map(p=>[...p]);
-    Object.assign(S.t,{s:{...d.s}});
-  } else {
-    S.l.players=[...d.players];
-    Object.assign(S.l,{s:{...d.s}});
-  }
+  const G=S[GAMES[d.g].k];
+  if(d.teams) G.teams=d.teams.map((n,i)=>n.trim()||"Team "+(i+1));
+  Object.assign(G,{players:d.players.map(p=>Array.isArray(p)?[...p]:p),s:{...d.s}});
   S.game=d.g; S.fx=null; freshGame(); S.cup=d.cup||null; ui={screen:"game",pick:null}; draft=null;
   SFX.point(); save(); render(); scrollTo(0,0);
 }
 /* Empties the scores for whichever game is on. */
 function freshGame(){
-  const isT=S.game==="tarneeb", G=isT?S.t:S.l;
-  Object.assign(G,{rounds:[],over:null,endedAt:null,gid:newId(),e:isT?{b:null,p:null,bid:null,tr:null}:{q:null,qd:false,d:null,dd:false,h:[0,0,0,0]}});
+  Object.assign(gameNow(),{rounds:[],over:null,endedAt:null,gid:newId(),e:def().blank()});
   S.dealtAt=Date.now(); S.cup=null; P.rtab="entry"; savePrefs();
 }
 function save(){
@@ -160,51 +160,39 @@ function fireFx(fx){
 
 /* ---------- Playing: rules live in logic.js ---------- */
 const tTotals=()=>tSum(S.t.rounds), lTotals=()=>lSum(S.l.rounds);
-const gameNow=()=>S.game==="likha"?S.l:S.t;
+const gameNow=()=>S[def().k];
 function tally(over,dir){
-  const add=(arr,i)=>{arr[i]=Math.max(0,(arr[i]||0)+dir)};
-  if(S.game==="tarneeb") return add(S.t.wins,over.w);
-  const side=likhaSides(over); side.win.forEach(i=>add(S.l.wins,i)); side.lose.forEach(i=>add(S.l.losses,i));
+  const G=gameNow(), side=def().sides(over), add=(arr,i)=>{arr[i]=Math.max(0,(arr[i]||0)+dir)};
+  side.win.forEach(i=>add(G.wins,i)); side.lose.forEach(i=>add(G.losses,i));
 }
 /* Works out from the rounds whether the game is over, and keeps the games-won
    tally and the saved game in step. Used after a new, edited, deleted or undone
    round. Returns true when this change is what ended the game. */
 function settle(){
-  const isT=S.game==="tarneeb", G=gameNow(), was=G.over;
-  const over=isT?tOutcome(G.rounds,G.s):lOutcome(G.rounds,G.s);
+  const D=def(), G=gameNow(), was=G.over;
+  if(D.replay) G.rounds=D.replay(G.rounds);
+  const over=D.outcome(G.rounds,G.s);
   if(was) tally(was,-1);
   G.over=over;
   if(over){
     tally(over,1); G.endedAt=G.endedAt||(was&&(archiveList().find(a=>a.id===G.gid)||{}).at)||Date.now();
-    archiveAdd(isT
-      ? {id:G.gid,g:"t",at:G.endedAt,teams:[tname(0),tname(1)],pids:G.players,players:G.players.map(p=>p.map(nameOf)),rounds:G.rounds,w:over.w,final:tTotals()}
-      : {id:G.gid,g:"l",at:G.endedAt,pids:G.players,players:[0,1,2,3].map(pname),rounds:G.rounds,over,partners:G.s.partners,final:lTotals()});
+    archiveAdd({id:G.gid,g:D.k,at:G.endedAt,pids:G.players,rounds:G.rounds,final:D.sum(G.rounds),...D.record(G,over)});
   } else { G.endedAt=null; if(was) archiveRemove(G.gid); }
   return !!over&&!was;
 }
-function winText(){
-  const o=gameNow().over;
-  if(S.game==="tarneeb"){ const t=tTotals(); return {title:tname(o.w)+" wins",sub:tpair(o.w)+(tpair(o.w)?" · ":"")+t[o.w]+" to "+t[1-o.w]}; }
-  if(o.partners) return {title:pairName(o.win)+" win",sub:o.tt[o.win]+" to "+o.tt[o.lose]};
-  return {title:pname(o.win)+" wins",sub:pname(o.lose)+" crossed "+S.l.s.target+" with "+lTotals()[o.lose]};
-}
+const winText=()=>def().winText(gameNow().over);
 function showChange(d,kind){
   const ended=settle();
   if(ended||kind){
-    S.fx={id:newId(),g:S.game==="tarneeb"?"t":"l",d:d||[],kind:kind||"point",...(ended?{kind:"win",...winText(),miles:newMilestones(archiveList(),gameNow().gid,rosterName).map(m=>[m.name,m.labels.join(", ")])}:{})};
+    S.fx={id:newId(),g:def().k,d:d||[],kind:kind||"point",...(ended?{kind:"win",...winText(),miles:newMilestones(archiveList(),gameNow().gid,rosterName).map(m=>[m.name,m.labels.join(", ")])}:{})};
     fireFx(S.fx);
   }
   save(); render();
 }
-function tCommit(){
-  const T=S.t, r=tRound(T.e,T.s); if(!r||T.over) return;
-  T.rounds.push(r); T.e={b:null,p:null,bid:null,tr:null};
-  showChange(r.d,r.tr<r.bid?"set":r.tr===13?"kaboot":"point");
-}
-function lCommit(){
-  const L=S.l, r=lRound(L.e); if(!r||L.over) return;
-  L.rounds.push(r); L.e={q:null,qd:false,d:null,dd:false,h:[0,0,0,0]};
-  showChange(r.p,r.q===r.d||r.qd||r.dd?"ouch":"point");
+function commit(){
+  const D=def(), G=gameNow(), e=D===GAMES.trix?xEntry_(G.e):G.e, r=D.round(e,G,G.rounds.length); if(!r||G.over) return;
+  G.rounds.push(r); G.e=D.blank();
+  showChange(r.d||r.p,D.kind(r));
 }
 /* Who won the bid: the player when it was recorded, otherwise the team. */
 const bidder=r=>(r.p!=null&&tplayer(r.b,r.p))||tname(r.b);
@@ -213,11 +201,11 @@ const bidder=r=>(r.p!=null&&tplayer(r.b,r.p))||tname(r.b);
 let edit=null; // {gid, k, was, e, sure}
 function openEdit(k){
   const G=gameNow(), r=G.rounds[k]; if(!r) return;
-  edit={gid:G.gid,k,was:JSON.stringify(r),e:S.game==="tarneeb"?tEntryOf(r):lEntryOf(r),sure:false};
+  edit={gid:G.gid,k,was:JSON.stringify(r),e:def().entryOf(r),sure:false};
   openModal(editHTML(),"edit");
 }
 function editHTML(){
-  const isT=S.game==="tarneeb", f=isT?tFields(edit.e,true):lFields(edit.e,true);
+  const f=def().fields(edit.e,true);
   return `<h2>Fix round ${edit.k+1}</h2>${f.html}${f.msg}
     <button class="go" data-action="edit-save" ${f.ok?"":"disabled"}>Save round ${edit.k+1}</button>
     <div class="row spread"><button class="ghost danger ${edit.sure?"sure":""}" data-action="edit-delete">${edit.sure?"Tap again to delete":"Delete round"}</button><button class="ghost" data-action="close">Cancel</button></div>`;
@@ -229,7 +217,7 @@ function finishEdit(remove){
     return;
   }
   if(remove) G.rounds.splice(k,1);
-  else { const r=S.game==="tarneeb"?tRound(edit.e,G.s):lRound(edit.e); if(!r) return; G.rounds[k]=r; }
+  else { const D=def(), r=D.round(edit.e,G,k); if(!r) return; if(D.put) D.put(G.rounds,k,r); else G.rounds[k]=r; }
   closeSheet(); SFX.tap(); showChange();
 }
 
@@ -320,7 +308,7 @@ const pageHead=(title,{back=false,ar="",end=""}={})=>`<div class="page-head">${b
 /* ---------- Views ---------- */
 function floatEl(g,i){
   if(!flash||flash.g!==g||!flash.d[i]) return "";
-  const v=flash.d[i], good=g==="t"?v>0:false;
+  const v=flash.d[i], good=g!=="l"&&v>0;
   return `<span class="float ${good?"up":"down"}">${sgn(v)}</span>`;
 }
 function bump(g,i){return flash&&flash.g===g&&flash.d[i]?"bump":""}
@@ -428,7 +416,7 @@ function tEntry(){
   const T=S.t; if(T.over) return overPanel();
   const f=tFields(T.e), l=T.rounds.at(-1), idle=T.e.b==null&&T.e.tr==null;
   const msg=f.msg||(idle&&l?lastRound(`${esc(bidder(l))} ${l.tr<l.bid?"got set":"made it"}, ${l.d.map(sgn).join(" / ")}`):`<p class="msg">${idle?"Pick the bidder and their tricks.":T.e.b==null?"Now pick who won the bid.":"Now pick the tricks they took."}</p>`);
-  return `<h2 class="pad-title">Round ${T.rounds.length+1}</h2>${f.html}${dock(msg,"t-commit",f.ok,"Save round")}`;
+  return `<h2 class="pad-title">Round ${T.rounds.length+1}</h2>${f.html}${dock(msg,"g-commit",f.ok,"Save round")}`;
 }
 
 function likhaView(){
@@ -488,7 +476,7 @@ function lFields(e,ed){
 function lEntry(){
   const L=S.l; if(L.over) return overPanel();
   const f=lFields(L.e), l=L.rounds.at(-1);
-  return `<h2 class="pad-title">Round ${L.rounds.length+1}</h2>${f.html}${dock(f.idle&&l?lastRound(l.p.map(v=>v?"+"+v:"0").join(" / ")):f.msg,"l-commit",f.ok,"Save round")}`;
+  return `<h2 class="pad-title">Round ${L.rounds.length+1}</h2>${f.html}${dock(f.idle&&l?lastRound(l.p.map(v=>v?"+"+v:"0").join(" / ")):f.msg,"g-commit",f.ok,"Save round")}`;
 }
 function overPanel(){
   const w=winText();
@@ -501,7 +489,7 @@ function overPanel(){
 /* ---------- Ratings, bidding and milestones ---------- */
 const BID_STYLE={high:"Bids too high",safe:"Bids too safe",right:"Bids about right"};
 const dec=n=>n==null?"-":n.toFixed(1);
-const RATED=[["t","Tarneeb"],["l","Likha"]];
+const RATED=Object.values(GAMES).map(g=>[g.k,g.name]);
 /* One group a game: ranked once someone has played enough, the rest listed under them. */
 function ratingBoard(){
   const arch=archiveList(), who=getStats(arch);
@@ -553,12 +541,12 @@ function hallView(){
   const head=pageHead("Hall of Shame",{ar:"لوحة الفضايح"});
   if(!any) return `<section class="page" aria-label="Hall of Shame">${head}<div class="blank"><p>No finished games yet. Everyone who plays one shows up here.</p><button class="go" data-action="nav-play">Start a game</button></div></section>`;
   const run=Object.fromEntries(getStats(archiveList()).map(p=>[p.key,streaks(p.recent).now]));
-  const nT=arch.filter(a=>a.g==="t").length, nL=arch.length-nT;
-  const people=stats.slice().sort((a,b)=>(b.t.w+b.l.w)-(a.t.w+a.l.w)||(a.t.g+a.l.g)-(b.t.g+b.l.g)||a.name.localeCompare(b.name));
+  const kinds=Object.values(GAMES).map(d=>[arch.filter(a=>a.g===d.k).length,d.name]).filter(x=>x[0]).map(x=>x.join(" ")).join(", ");
+  const people=stats.slice().sort((a,b)=>played(b).w-played(a).w||played(a).g-played(b).g||a.name.localeCompare(b.name));
   const rec=(l,x)=>x.g?`${l} ${x.w}-${x.g-x.w}`:"";
   const board=people.map((p,i)=>`<button class="line lb-row" data-action="profile" data-key="${esc(p.key)}"><span class="lb-rank">${i+1}</span>
-      <span class="line-main"><b>${esc(p.name)}${YOU(p.pid)}</b><small>${[rec("Tarneeb",p.t),rec("Likha",p.l)].filter(Boolean).join(" · ")}${run[p.key]>=2?` · <i class="pos">${run[p.key]} in a row</i>`:""}</small></span>
-      <span class="lb-wins"><b>${p.t.w+p.l.w}</b><small>of ${p.t.g+p.l.g}</small></span></button>`).join("");
+      <span class="line-main"><b>${esc(p.name)}${YOU(p.pid)}</b><small>${[rec("Tarneeb",p.t),rec("Likha",p.l),...moreRec(p,rec)].filter(Boolean).join(" · ")}${run[p.key]>=2?` · <i class="pos">${run[p.key]} in a row</i>`:""}</small></span>
+      <span class="lb-wins"><b>${played(p).w}</b><small>of ${played(p).g}</small></span></button>`).join("");
   const awards=AWARDS.map(a=>[a,awardWinner(stats,a.k)]).filter(x=>x[1]).map(([a,w])=>`<button class="line" data-action="profile" data-key="${esc(w.p.key)}"><span class="line-main"><b>${a.en}</b><small>${a.ar}</small></span><span class="aw-who"><b>${esc(w.p.name)}</b><small>${esc(a.unit(w.v))}</small></span></button>`).join("");
   const who=p=>`<td><button class="linkish" data-action="profile" data-key="${esc(p.key)}">${esc(p.name)}</button></td>`;
   const tp=stats.filter(p=>p.t.g).sort((a,b)=>b.t.w-a.t.w||b.t.g-a.t.g), lp=stats.filter(p=>p.l.g).sort((a,b)=>b.l.w-a.l.w||a.l.lo-b.l.lo);
@@ -566,10 +554,10 @@ function hallView(){
   const lTable=lp.length?`<h4>Likha</h4><div class="scroll"><table><thead><tr><th>Player</th><th>Games</th><th>Won</th><th>Owes tea</th><th>♠Q</th><th>♠Q×2</th><th>10♦</th><th>Pts/round</th></tr></thead><tbody>${lp.map(p=>`<tr>${who(p)}<td>${p.l.g}</td><td>${p.l.w}</td><td>${p.l.lo}</td><td>${p.l.q}</td><td>${p.l.qd}</td><td>${p.l.d}</td><td>${p.l.rounds?(p.l.pts/p.l.rounds).toFixed(1):"0"}</td></tr>`).join("")}</tbody></table></div>`:"";
   return `<section class="page wide" aria-label="Hall of Shame">${head}${seasonBar()}
     <div class="cols"><div><div class="mini-seg" role="group" aria-label="Leaderboard">${[["wins","Wins"],["rating","Ratings"],["bids","Bidding"]].map(([k,l])=>`<button data-action="lb" data-k="${k}" aria-pressed="${view===k}">${l}</button>`).join("")}</div>
-      ${view==="rating"?ratingBoard():view==="bids"?bidBoard(arch):`<div class="sec-head"><h3>Leaderboard</h3><small>${nT} Tarneeb, ${nL} Likha</small></div><div class="group">${board}</div>`}</div>
-    <div><div class="sec-head"><h3>Awards</h3></div><div class="group">${awards}</div>${latestMilestones()}
+      ${view==="rating"?ratingBoard():view==="bids"?bidBoard(arch):`<div class="sec-head"><h3>Leaderboard</h3><small>${kinds}</small></div><div class="group">${board}</div>`}</div>
+    <div>${awards?`<div class="sec-head"><h3>Awards</h3></div><div class="group">${awards}</div>`:""}${latestMilestones()}
       <button class="ghost full" data-action="recap">Night recap</button></div></div>
-    <details><summary>Full stats tables</summary>${tTable}${lTable}</details>
+    <details><summary>Full stats tables</summary>${tTable}${lTable}${moreTables(stats,who)}</details>
   </section>`;
 }
 
@@ -577,12 +565,13 @@ function hallView(){
 /* One line saying which rules are on, so the full list can stay folded away. */
 function rulesLine(d){
   const s=d.s;
+  if(GAMES[d.g].line) return GAMES[d.g].line(s);
   if(d.g==="tarneeb") return ["To "+s.target,s.mode==="tricks"?"makers score their tricks":"makers score their bid",s.opp?"others score on a set":"nothing for the others on a set",...(s.kaboot==="wins"?["kaboot wins the game"]:[])].join(" · ");
   return ["Ends at "+s.target,s.dir==="cw"?"clockwise":"counter-clockwise",s.partners?"partners":"everyone for themselves"].join(" · ");
 }
 function lineup(d){
   const k=slotKeys(d).map(k=>esc(nameOf(getSlot(d,k))));
-  const teams=d.g==="tarneeb"?[[k[0],k[1]],[k[2],k[3]]]:d.s.partners?[[k[0],k[2]],[k[1],k[3]]]:null;
+  const teams=GAMES[d.g].pairs?[[k[0],k[1]],[k[2],k[3]]]:d.s.partners?[[k[0],k[2]],[k[1],k[3]]]:null;
   return teams?teams.map((t,i)=>`<span class="c${i}">${t.join(" & ")}</span>`).join(""):`<span>${k.join(", ")}</span>`;
 }
 /* The most recent night, as a way into its recap. */
@@ -595,22 +584,22 @@ function startView(){
   if(ui.pick) return setupView();
   let top="";
   if(inProgress()){
-    const t=S.game==="tarneeb", tot=t?tTotals():lTotals(), names=t?[0,1].map(tname):[0,1,2,3].map(pname);
-    top=`<div class="resume"><p class="hint">${t?"Tarneeb":"Likha"}, round ${gameNow().rounds.length+1}</p>
-      <div class="rs-scores n${tot.length}">${tot.map((v,i)=>`<div style="--c:${t?PCOL[i]:lcol(i)}"><span>${esc(names[i])}</span><b>${fmt(v)}</b></div>`).join("")}</div>
+    const D=def(), tot=D.sum(gameNow().rounds), names=D.names();
+    top=`<div class="resume"><p class="hint">${D.name}, round ${gameNow().rounds.length+1}</p>
+      <div class="rs-scores n${tot.length}">${tot.map((v,i)=>`<div style="--c:${D.col(i)}"><span>${esc(names[i])}</span><b>${fmt(v)}</b></div>`).join("")}</div>
       <button class="go" data-action="continue">Continue</button><button class="linkish center-self" data-action="cancel-game">Cancel this game</button></div>`;
   } else if(!(top=eventCard())) {
     const d=makeDraft(S.game);
     if(draftReady(d)) top=`<div class="resume quick-deal"><p class="hint">Same crew as last time?</p><p class="lineup">${lineup(d)}</p>
-      <button class="go" data-action="quick-deal">Deal ${d.g==="tarneeb"?"Tarneeb":"Likha"}</button><p class="hint small">${esc(rulesLine(d))}</p></div>`;
+      <button class="go" data-action="quick-deal">Deal ${GAMES[d.g].name}</button><p class="hint small">${esc(rulesLine(d))}</p></div>`;
   }
-  const tile=(g,name,ar,suit,sub)=>`<button class="game-card ${g}" data-action="pick" data-g="${g}" aria-label="New ${name} game"><i aria-hidden="true">${suit}&#xFE0E;</i><span lang="ar">${ar}</span><b>${name}</b><small>${sub}</small><i aria-hidden="true">${suit}&#xFE0E;</i></button>`;
+  const tile=([g,D])=>`<button class="game-card ${g}" data-action="pick" data-g="${g}" aria-label="New ${D.name} game">${gameArt(g)}<span lang="ar">${D.ar}</span><b>${D.name}</b><small>${D.sub()}</small></button>`;
   const tv=mode()==="tv";
   return `<section class="page start ${tv?"with-join":""}" aria-label="Start a game"><div class="stack">
       ${tv?"":`<div class="phone-title">${pageHead("Wara2",{ar:"ورق"})}</div>`}
       ${top}
       <div class="sec-head"><h3>New game</h3></div>
-      <div class="pick">${tile("tarneeb","Tarneeb","طرنيب","♠","First to "+S.t.s.target)}${tile("likha","Likha","ليخة","♥","Ends at "+S.l.s.target)}</div>
+      <div class="pick">${Object.entries(GAMES).map(tile).join("")}</div>
       ${eventLines()}
       ${TABLES.length>1?`<div class="sec-head"><h3>Tables</h3></div>${tableRows()}`:""}
       ${tv?"":lastNight()}
@@ -619,12 +608,12 @@ function startView(){
 }
 const nextEmpty=d=>slotKeys(d).find(k=>!getSlot(d,k));
 function setupView(){
-  const d=draft, isT=d.g==="tarneeb";
-  const warn=inProgress()?`<p class="warnline">Dealing ends the ${S.game==="tarneeb"?"Tarneeb":"Likha"} game in progress${TABLES.length>1?" at "+esc(tableName()):""}, and it won't count in the stats. <button class="linkish" data-action="table-new">Use a second table instead</button></p>`:"";
+  const d=draft, D=GAMES[d.g];
+  const warn=inProgress()?`<p class="warnline">Dealing ends the ${def().name} game in progress${TABLES.length>1?" at "+esc(tableName()):""}, and it won't count in the stats. <button class="linkish" data-action="table-new">Use a second table instead</button></p>`:"";
   let who, rules;
-  if(isT){
+  if(D.pairs){
     who=`<div class="sides">${[0,1].map(i=>`<fieldset class="side t${i}"><legend class="sr">Team ${i+1}</legend>
-        <div class="tn-row"><input id="d-t${i}" data-dname="t-${i}" value="${esc(d.teams[i])}" maxlength="30" aria-label="Team ${i+1} name"><button data-action="ddice" data-v="${i}" aria-label="Random name for team ${i+1}" title="Random team name">${ICON.die}</button></div>
+        ${d.teams?`<div class="tn-row"><input id="d-t${i}" data-dname="t-${i}" value="${esc(d.teams[i])}" maxlength="30" aria-label="Team ${i+1} name"><button data-action="ddice" data-v="${i}" aria-label="Random name for team ${i+1}" title="Random team name">${ICON.die}</button></div>`:`<b class="side-name" aria-hidden="true">Team ${i+1}</b>`}
         ${seatBtn(d,`tp-${i}-0`)}${seatBtn(d,`tp-${i}-1`)}</fieldset>`).join("")}</div>`;
     rules=`${seg("Play to","target",[31,41,51,61].map(v=>[v,v]),d.s.target,"dset")}
       ${seg("Bidders who make it score","mode",[["tricks","Tricks they took"],["bid","Only their bid"]],d.s.mode,"dset")}
@@ -637,9 +626,10 @@ function setupView(){
       ${seg("Direction of play","dir",[["ccw","Counter-clockwise ↺"],["cw","Clockwise ↻"]],d.s.dir,"dset")}
       ${seg("Partners (across the table)","partners",[[false,"No"],[true,"Yes"]],d.s.partners,"dset")}`;
   }
-  const filled=slotKeys(d).filter(k=>getSlot(d,k)).length, ready=draftReady(d), fair=isT||d.s.partners;
-  return `<section class="page setup" aria-label="Set up ${isT?"Tarneeb":"Likha"}">
-    <div class="page-head">${iconBtn("unpick","back","Back to the games")}<h2>${isT?"Tarneeb":"Likha"} <span lang="ar">${isT?"طرنيب":"ليخة"}</span></h2></div>
+  if(D.rules) rules=D.rules(d.s,"dset")+`<p class="hint small">${D.hint}</p>`;
+  const filled=slotKeys(d).filter(k=>getSlot(d,k)).length, ready=draftReady(d), fair=D.pairs||d.s.partners;
+  return `<section class="page setup" aria-label="Set up ${D.name}">
+    <div class="page-head">${iconBtn("unpick","back","Back to the games")}<h2>${D.name} <span lang="ar">${D.ar}</span></h2></div>
     ${who}
     <div class="${fair?"two":""}">${fair?`<button class="ghost full" data-action="fair" ${ready?"":"disabled"}>Fair teams</button>`:""}<button class="ghost full" data-action="shuffle" ${filled<2?"disabled":""}>Shuffle</button></div>
     ${ui.fair?`<p class="fair" role="status">${esc(ui.fair)}</p>`:""}
@@ -658,7 +648,7 @@ const busyAt=pid=>(TABLES.find(t=>t.id!==TABLE&&t.active&&t.players.includes(pid
 /* ---------- Tables: several games at once ---------- */
 function tableRows(){
   return `<div class="pick-list">${TABLES.map(t=>{
-    const what=t.active?`${t.game==="likha"?"Likha":"Tarneeb"}, round ${t.rounds+1}`:"Free", who=t.active?t.players.map(nameOf).filter(Boolean).join(", "):"";
+    const what=t.active?`${(GAMES[t.game]||{name:"Game"}).name}, round ${t.rounds+1}`:"Free", who=t.active?t.players.map(nameOf).filter(Boolean).join(", "):"";
     return `<button class="pick-row ${t.id===TABLE?"on":""}" data-action="table-go" data-t="${esc(t.id)}"><span class="pr-name">${esc(t.name)}${t.id===TABLE?' <span class="you">this one</span>':""}${who?`<small>${esc(who)}</small>`:""}</span><span class="pr-meta">${what}</span></button>`;
   }).join("")}</div>`;
 }
@@ -672,10 +662,10 @@ function switchTable(id,fresh){
   if(id===TABLE&&!fresh) return;
   clearTimeout(wTimer); if(dirty||wTimer) sendState(TABLE,S).catch(()=>{}); // don't lose the last tap
   wTimer=null; dirty=false;
-  const rules=[{...S.t.s},{...S.l.s}];
+  const rules=Object.values(GAMES).map(d=>[d.k,{...S[d.k].s}]);
   TABLE=P.table=id; savePrefs();
   S=merge(loadLocal());
-  if(fresh){ S.t.s=rules[0]; S.l.s=rules[1]; S.t.teams=[pick(TEAM_NAMES),pick(TEAM_NAMES)]; }
+  if(fresh){ rules.forEach(([k,s])=>S[k].s=s); S.t.teams=[pick(TEAM_NAMES),pick(TEAM_NAMES)]; }
   ui={screen:"start",pick:null}; draft=null; edit=null; atBoard=false; stopLocalClock(); booted=false;
   render(); connectEvents(); scrollTo(0,0);
 }
@@ -705,7 +695,7 @@ const onlineDot=id=>HERE.has(id)?'<span class="online" role="img" aria-label="On
 function pickerHTML(k){
   const d=draft, cur=getSlot(d,k);
   const where=id=>slotKeys(d).find(x=>x!==k&&getSlot(d,x)===id);
-  const strip=slotKeys(d).map(x=>{const id=getSlot(d,x); return `<button class="${x===k?"on":""} ${d.g==="tarneeb"?"t"+x[3]:""}" data-action="pickseat" data-k="${x}" aria-label="${esc(SLOT_LABEL(x))}: ${id?esc(nameOf(id)):"empty"}" aria-pressed="${x===k}">${id?esc(nameOf(id)):"Open"}</button>`}).join("");
+  const strip=slotKeys(d).map(x=>{const id=getSlot(d,x); return `<button class="${x===k?"on":""} ${GAMES[d.g].pairs?"t"+x[3]:""}" data-action="pickseat" data-k="${x}" aria-label="${esc(SLOT_LABEL(x))}: ${id?esc(nameOf(id)):"empty"}" aria-pressed="${x===k}">${id?esc(nameOf(id)):"Open"}</button>`}).join("");
   return `<div class="sheet-head"><h2>${esc(SLOT_LABEL(k))}</h2><button class="ghost sm" data-action="close">Done</button></div>
     <div class="slots" role="group" aria-label="Seats">${strip}</div>
     ${peopleGrid(p=>{const at=where(p.id), busy=busyAt(p.id);
@@ -743,19 +733,20 @@ function profileView(){
   const pl=playerById(ui.key), name=pl?pl.name:st?st.name:ever?ever.name:"Player";
   const head=pageHead(esc(name)+YOU(ui.key),{back:true})+(ever?seasonBar():"");
   if(!st) return `<section class="page" aria-label="${esc(name)}">${head}<p class="hint">${ever?"No finished games in "+monthName(season())+".":"No finished games yet. Stats show up here after "+esc(name)+"'s first game."}</p></section>`;
-  const t=st.t, l=st.l, nameIn=k=>(stats.find(x=>x.key===k)||{}).name||"?";
+  const t=st.t, l=st.l, all=played(st), nameIn=k=>(stats.find(x=>x.key===k)||{}).name||"?";
   const list=m=>Object.values(m).map(x=>({...x,name:nameIn(x.key)})).sort((a,b)=>b.g-a.g||b.w-a.w);
   const recRows=(title,rows)=>rows.length?`<h4>${title}</h4><div class="pt-list">${rows.map(m=>`<div class="pt-row"><span>${esc(m.name)}</span><span class="pt-bar" aria-hidden="true"><i style="width:${m.w/m.g*100}%"></i></span><span>${m.w} of ${m.g}</span></div>`).join("")}</div>`:"";
   const tiles=tilesHTML, dateFmt=shortDate;
   const rated=g=>{const x=ratingTable(archiveList(),g)[ui.key]; return x?`<span>Rating <b>${Math.round(x.r)}</b>${x.g<RATED_AFTER?" so far":""}</span>`:""};
-  const recent=st.recent.slice().sort((a,b)=>b.at-a.at).slice(0,10), g=t.g+l.g, w=t.w+l.w;
+  const recent=st.recent.slice().sort((a,b)=>b.at-a.at).slice(0,10), {g,w}=all;
   return `<section class="page wide" aria-label="${esc(name)}">${head}
     <div class="headline"><p><b>${w}</b> won of ${g}</p>${run&&run.best>1?`<p>${run.now>1?`<span class="pos">${run.now} in a row now.</span> `:""}Best run ${run.best}</p>`:""}</div>
     <div class="cols">
     ${t.g?`<section class="pcard"><div class="pc-head"><h3>Tarneeb</h3>${rated("t")}</div>${tiles([[pct(t.w,t.g),"games won"],[pct(t.made,t.bids),"bids made"],[t.set,"times set"],[t.g,"games"],[t.bids,"bids"],[t.kab,"kaboots"]])}${bidCard(bidding(seasonGames(),rosterName).find(b=>b.key===ui.key))}${recRows("With",list(t.partners))}${recRows("Against",list(t.vs))}</section>`:""}
     ${l.g?`<section class="pcard"><div class="pc-head"><h3>Likha</h3>${rated("l")}</div>${tiles([[pct(l.w,l.g),"games won"],[l.rounds?(l.pts/l.rounds).toFixed(1):"0","points a round"],[l.lo,"owed the tea"],[l.g,"games"],[l.q,"Queens eaten"],[l.d,"10♦ taken"]])}${recRows("Against",list(l.vs))}</section>`:""}
+    ${moreProfile(st,tiles,recRows,list,rated)}
     ${milestoneCard(ever)}
-    <section class="pcard"><h3>Recent games</h3><div class="recent">${recent.map(r=>`<div class="rc-row"><span class="rc-res ${r.won?"pos":r.lost?"negv":""}">${r.won?"Won":r.g==="l"&&!r.lost?"Played":"Lost"}</span><span>${r.g==="t"?"Tarneeb":"Likha"}${r.g==="t"&&r.mate?` with ${esc(nameIn(r.mate))}`:""}<small>${dateFmt(r.at)}</small></span><b>${r.score==null?"":r.g==="t"?`${fmt(r.score)} to ${fmt(r.other)}`:r.score+" pts"}</b></div>`).join("")}</div></section>
+    <section class="pcard"><h3>Recent games</h3><div class="recent">${recent.map(r=>`<div class="rc-row"><span class="rc-res ${r.won?"pos":r.lost?"negv":""}">${r.won?"Won":!r.lost?"Played":"Lost"}</span><span>${gameOf(r.g).name}${r.mate?` with ${esc(nameIn(r.mate))}`:""}<small>${dateFmt(r.at)}</small></span><b>${r.score==null?"":r.g==="t"?`${fmt(r.score)} to ${fmt(r.other)}`:fmt(r.score)+" pts"}</b></div>`).join("")}</div></section>
     </div></section>`;
 }
 
@@ -859,18 +850,8 @@ async function shareRecap(){
 function drawChart(){
   const box=document.getElementById("chart"); if(!box) return;
   const w=Math.max(260,box.clientWidth), h=Math.max(120,box.clientHeight);
-  let series, target, n;
-  if(S.game==="tarneeb"){
-    const run=[[0],[0]]; S.t.rounds.forEach(r=>{run[0].push(run[0].at(-1)+r.d[0]);run[1].push(run[1].at(-1)+r.d[1])});
-    series=[{name:tname(0),c:"var(--saffron)",pts:run[0]},{name:tname(1),c:"var(--ice)",pts:run[1]}];
-    target=S.t.s.target; n=S.t.rounds.length;
-  } else {
-    const run=[[0],[0],[0],[0]]; S.l.rounds.forEach(r=>r.p.forEach((v,i)=>run[i].push(run[i].at(-1)+v)));
-    if(S.l.s.partners) series=[0,1].map(k=>({name:pairName(k),c:k?"var(--ice)":"var(--saffron)",pts:run[k].map((v,j)=>v+run[k+2][j])}));
-    else series=[0,1,2,3].map(i=>({name:pname(i),c:lcol(i),pts:run[i]}));
-    target=S.l.s.target; n=S.l.rounds.length;
-  }
-  const all=series.flatMap(s=>s.pts), ymin=Math.min(0,...all), ymax=Math.max(target,...all);
+  const {list:series,target,label}=def().series(), n=gameNow().rounds.length;
+  const all=series.flatMap(s=>s.pts), ymin=Math.min(0,...all), ymax=Math.max(target||0,...all);
   const slim=w<460, z=parseFloat(getComputedStyle(document.documentElement).fontSize)/16, pad={l:34*z,r:(slim?44:150)*z,t:22*z,b:24*z};
   const X=i=>pad.l+(n?i/n:0)*(w-pad.l-pad.r), Y=v=>pad.t+(1-(v-ymin)/((ymax-ymin)||1))*(h-pad.t-pad.b);
   const raw=(ymax-ymin)/4, mag=Math.pow(10,Math.floor(Math.log10(raw||1))), step=[1,2,5,10].map(m=>m*mag).find(s=>s>=raw)||mag*10;
@@ -878,14 +859,14 @@ function drawChart(){
   for(let v=Math.ceil(ymin/step)*step; v<=ymax; v+=step){
     g+=`<line x1="${pad.l}" x2="${w-pad.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="rgba(246,234,209,${v===0?.3:.08})"/><text x="${pad.l-8}" y="${Y(v)+4}" text-anchor="end" font-size="${12*z}" fill="var(--muted)">${fmt(v)}</text>`;
   }
-  g+=`<line x1="${pad.l}" x2="${w-pad.r}" y1="${Y(target)}" y2="${Y(target)}" stroke="var(--red)" stroke-dasharray="6 5" stroke-width="2"/><text x="${pad.l+4}" y="${Y(target)-7}" font-size="${12*z}" font-weight="700" fill="var(--red)">${S.game==="tarneeb"?"wins at":"loses at"} ${target}</text>`;
+  if(target!=null) g+=`<line x1="${pad.l}" x2="${w-pad.r}" y1="${Y(target)}" y2="${Y(target)}" stroke="var(--red)" stroke-dasharray="6 5" stroke-width="2"/><text x="${pad.l+4}" y="${Y(target)-7}" font-size="${12*z}" font-weight="700" fill="var(--red)">${label} ${target}</text>`;
   const ticks=[...new Set([1,Math.ceil(n/2),n])].filter(x=>x>0);
   ticks.forEach(t=>{g+=`<text x="${X(t)}" y="${h-6*z}" text-anchor="middle" font-size="${12*z}" fill="var(--muted)">R${t}</text>`});
   const labels=series.map(s=>({s,y:Y(s.pts.at(-1))})).sort((a,b)=>a.y-b.y);
   for(let i=1;i<labels.length;i++) if(labels[i].y-labels[i-1].y<16*z) labels[i].y=labels[i-1].y+16*z;
   series.forEach(s=>{
     const d=s.pts.map((v,i)=>(i?"L":"M")+X(i).toFixed(1)+" "+Y(v).toFixed(1)).join(" ");
-    g+=`<path d="${d}" fill="none" stroke="${s.c}" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${X(n)}" cy="${Y(s.pts.at(-1))}" r="6" fill="${s.c}" stroke="var(--ink)" stroke-width="2"/>`;
+    g+=`<path d="${d}" fill="none" stroke="${s.c}" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round" ${s.dash?'stroke-dasharray="2 8"':""}/><circle cx="${X(n)}" cy="${Y(s.pts.at(-1))}" r="6" fill="${s.c}" stroke="var(--ink)" stroke-width="2"/>`;
   });
   labels.forEach(l=>{const nm=l.s.name.length>14?l.s.name.slice(0,13)+"…":l.s.name; g+=`<text x="${X(n)+12*z}" y="${l.y+4}" font-size="${13*z}" font-weight="800" fill="${l.s.c}">${slim?"":esc(nm)+" "}${fmt(l.s.pts.at(-1))}</text>`});
   box.innerHTML=`<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="img" aria-label="Running score by round" font-family="Baloo Bhaijaan 2, sans-serif">${g}</svg>`;
@@ -902,17 +883,17 @@ function keepFocus(draw){
   for(const b of document.querySelectorAll("[data-action]")) if(JSON.stringify(b.dataset)===key){ b.focus({preventScroll:true}); return; }
 }
 function render(){
-  const g=S.game, m=mode(), inGame=ui.screen==="game", isT=g==="tarneeb";
+  const D=def(), m=mode(), inGame=ui.screen==="game";
   if(inGame) atBoard=true;
   document.documentElement.classList.toggle("tv",m==="tv");
   for(const [c,on] of [["m-tv",m==="tv"&&inGame],["m-remote",m==="remote"&&inGame],["in-game",inGame]]) document.body.classList.toggle(c,on);
   const app=document.getElementById("app"), pad=app.querySelector("aside.entry"), padTop=pad?pad.scrollTop:0;
   const views={hall:hallView,players:playersView,player:profileView,recap:recapView,more:moreView,start:startView,night:nightView,cup:cupView};
-  keepFocus(()=>{ app.className=inGame?"":"solo"; app.innerHTML=(views[ui.screen]||(isT?tarneebView:likhaView))(); });
+  keepFocus(()=>{ app.className=inGame?"":"solo"; app.innerHTML=(views[ui.screen]||D.view)(); });
   const pad2=app.querySelector("aside.entry"); if(pad2) pad2.scrollTop=padTop;
   if(ui.screen==="recap") drawRecap();
   document.getElementById("now").innerHTML=(TABLES.length>1?`<button class="table-tag" data-action="tables">${esc(tableName())}</button>`:"")
-    +(inGame?`<b>${isT?"Tarneeb":"Likha"}</b><span>${isT?"first to "+S.t.s.target:"ends at "+S.l.s.target+", lowest wins"}</span>`:"");
+    +(inGame?`<b>${D.name}</b><span>${D.now()}</span>`:"");
   document.getElementById("btn-undo").disabled=!gameNow().rounds.length;
   for(const b of document.querySelectorAll(".nav button")) { if(b.dataset.action===TAB[ui.screen]) b.setAttribute("aria-current","page"); else b.removeAttribute("aria-current"); }
   renderSync();
@@ -1003,6 +984,10 @@ function seg(label,key,opts,cur,action="set"){
   return `<div class="field"><span>${label}</span><div class="seg">${opts.map(([v,l])=>`<button data-action="${action}" data-key="${key}" data-val="${v}" class="${String(v)===String(cur)?"on":""}" aria-pressed="${String(v)===String(cur)}">${l}</button>`).join("")}</div></div>`;
 }
 function settingsHTML(){
+  const D=def();
+  if(D.rules) return `<h2>${D.name} rules</h2>${D.rules(gameNow().s,"set")}<p class="hint">${D.hint}</p>
+      <p class="hint">Rule changes apply from the next round. To change who's playing, start a new game.</p>
+      <div class="row end"><button class="ghost" data-action="reset-tallies">Clear games-won tally</button><button class="go" data-action="close">Done</button></div>`;
   if(S.game==="tarneeb"){
     const s=S.t.s;
     return `<h2>Tarneeb rules</h2>
@@ -1048,14 +1033,14 @@ function screenHTML(){
 /* Everything about the game that's on. The TV has no tabs, so its menu carries those too. */
 function gameMenuHTML(){
   const b=(a,l)=>`<button class="line" data-action="${a}"><span class="line-main"><b>${l}</b></span></button>`, tv=mode()==="tv";
-  return `<div class="sheet-head"><h2>${S.game==="likha"?"Likha":"Tarneeb"} <small>${esc(tableName())}</small></h2><button class="ghost sm" data-action="close">Done</button></div>
+  return `<div class="sheet-head"><h2>${def().name} <small>${esc(tableName())}</small></h2><button class="ghost sm" data-action="close">Done</button></div>
     <div class="group">${b("new","New game")}${b("settings",S.game==="tarneeb"?"Rules and team names":"Rules")}${b("clock","Shot clock")}${gameNow().over?"":`<button class="line danger" data-action="cancel-game"><span class="line-main"><b>Cancel game</b></span></button>`}</div>
     ${eventMenu()}
     <div class="group">${b("join","Invite with a QR code")}${b("tables","Tables")}${b("screen","Screens and TV")}</div>
     ${tv?`<div class="group">${b("hall","Hall of Shame")}${b("recap","Night recap")}${b("more","More")}</div>`:""}`;
 }
 function clockHTML(){
-  const names=S.game==="tarneeb"?[0,1].flatMap(i=>[tplayer(i,0),tplayer(i,1)]).filter(Boolean):[0,1,2,3].map(pname);
+  const names=def().who();
   return `<h2>Shot clock</h2><p class="hint">Whose turn is it?</p>
     <div class="two">${names.map(n=>`<button class="chip wide" data-action="clock-start" data-who="${esc(n)}">${esc(n)}</button>`).join("")}</div>
     ${seg("Seconds","clockDur",[[15,"15"],[30,"30"],[45,"45"],[60,"60"]],S.clockDur,"clockdur")}
@@ -1213,8 +1198,7 @@ function applyRemote(data,initial){
   applyClock(S.clock,initial);
   // close a win screen everywhere once someone hits rematch
   if(!modal.hidden&&modal.dataset.kind==="win"){
-    const G=S.game==="likha"?S.l:S.t;
-    if(!G.over) closeSheet();
+    if(!gameNow().over) closeSheet();
   }
   if(document.activeElement&&document.activeElement.matches("input")&&keepGame===S.game&&modal.hidden) return; // don't yank a name being typed
   render();
@@ -1319,9 +1303,7 @@ function cancelGame(){
 function leaveBoard(){ atBoard=false; if(ui.screen==="game") ui={screen:"start",pick:null}; }
 function rematch(){ stopFx(); freshGame(); S.fx=null; closeSheet(); save(); render(); }
 function setSetting(key,raw){
-  const G=S.game==="tarneeb"?S.t:S.l;
-  let v=raw; if(key==="target") v=Number(raw); if(key==="opp"||key==="partners") v=raw==="true";
-  G.s[key]=v; save(); openModal(settingsHTML(),"settings"); render();
+  gameNow().s[key]=ruleVal(key,raw); save(); openModal(settingsHTML(),"settings"); render();
 }
 function fullscreen(){
   try{
@@ -1374,7 +1356,7 @@ document.addEventListener("click",ev=>{
     case "recap-night": ui.night=el.dataset.k; render(); scrollTo(0,0); break;
     case "recap-share": shareRecap(); break;
     case "unpick": ui.pick=null; draft=null; render(); break;
-    case "dset": { let val=el.dataset.val, k=el.dataset.key; if(k==="target") val=Number(val); if(k==="opp"||k==="partners") val=val==="true"; draft.s[k]=val; SFX.tap(); render(); break; }
+    case "dset": { const k=el.dataset.key; draft.s[k]=ruleVal(k,el.dataset.val); SFX.tap(); render(); break; }
     case "ddice": { let n; do{n=pick(TEAM_NAMES)}while(n===draft.teams[1-v]||n===draft.teams[v]); draft.teams[v]=n; SFX.tap(); render(); break; }
     case "deal": startGame(); break;
     case "continue": ui={screen:"game",pick:null}; draft=null; SFX.tap(); render(); break;
@@ -1417,7 +1399,7 @@ document.addEventListener("click",ev=>{
     case "set": setSetting(el.dataset.key,el.dataset.val); break;
     case "hview": P.hview=el.dataset.v2; savePrefs(); render(); break;
     case "reset-tallies":
-      if(S.game==="tarneeb") T.wins=[0,0]; else {L.wins=[0,0,0,0];L.losses=[0,0,0,0]}
+      { const G=gameNow(); G.wins=G.wins.map(()=>0); if(G.losses) G.losses=G.losses.map(()=>0); }
       save(); render(); break;
     case "new": stopFx(); closeSheet(); ui={screen:"start",pick:null}; draft=null; atBoard=false; stopLocalClock(); render(); break;
     case "wipe-stats":
@@ -1442,15 +1424,14 @@ document.addEventListener("click",ev=>{
     case "t-b": te.b=v; te.p=el.dataset.p==null?null:Number(el.dataset.p); filled(); break;
     case "t-bid": te.bid=te.bid===v?null:v; filled(); break;
     case "t-tr": te.tr=v; filled(); break;
-    case "t-commit": tCommit(); break;
     case "l-q": le.q=le.q===v?null:v; filled(); break;
     case "l-d": le.d=le.d===v?null:v; filled(); break;
     case "l-qd": le.qd=!le.qd; filled(); break;
     case "l-dd": le.dd=!le.dd; filled(); break;
     case "l-h": le.h[v]=Math.max(0,Math.min(13,le.h[v]+Number(el.dataset.d))); filled(); break;
     case "l-rest": { const left=13-sum(le.h); if(left>0) le.h[v]+=left; filled(); break; }
-    case "l-commit": lCommit(); break;
-    default: eventAction(a,el);
+    case "g-commit": commit(); break;
+    default: if(moreTaps(a,el,v,ed?edit.e:gameNow().e,!!ed)) filled(); else eventAction(a,el);
   }
 });
 document.addEventListener("input",ev=>{

@@ -39,15 +39,15 @@ const note=(title,text)=>openModal(`<h2>${esc(title)}</h2><p class="hint">${esc(
 const listNames=ids=>ids.map(nameOf).join(", ");
 const pairNames=p=>p.map(nameOf).join(" & ");
 const count=(n,one,many=one+"s")=>`${n} ${n===1?one:many}`;
-/* What nights and tournaments need to know about each game. A new game goes in here
-   (pairGames only if it's played in pairs) and in sidesOf in event-logic.js. */
-const pairGames=()=>["tarneeb","likha"];
-const gameLabel=g=>g==="likha"?"Likha":"Tarneeb";
-const gameCode=g=>g==="likha"?"l":"t";
-const gameRules=g=>g==="likha"?S.l.s:S.t.s;
-const gameTargets=g=>g==="likha"?[61,101,151,201]:[31,41,51,61];
+/* What nights and tournaments need to know about each game, from GAMES in games.js.
+   A new game also goes in sidesOf in event-logic.js. */
+const pairGames=()=>Object.keys(GAMES);
+const gameLabel=g=>GAMES[g].name;
+const gameCode=g=>GAMES[g].k;
+const gameRules=g=>S[GAMES[g].k].s;
+const gameTargets=g=>GAMES[g].targets||[]; // Trix has none: it always takes 20 rounds
 const gameEnds=g=>g==="likha"?"Match ends at":"Play to";
-const pairFlag=g=>g==="likha";
+const pairFlag=g=>!GAMES[g].pairs;
 /* Seats two pairs in a setup form: teams for Tarneeb, across the table for the rest. */
 function seatPairs(d,teams){
   const keys=slotKeys(d), order=keys[0].startsWith("tp")?teams.flat():[teams[0][0],teams[1][0],teams[0][1],teams[1][1]];
@@ -165,7 +165,7 @@ function cupView(){
     return `<section><h3>${r.name}</h3><div class="b-col">${ms.map(m=>matchCard(c,m)).join("")}</div>${byes.length?`<p class="hint small">Straight to the next round: ${byes.map(m=>esc(pairNames(c.teams[m.w].p))).join(", ")}</p>`:""}</section>`; }).join("")}</div>`;
   const won=old?(b.champ!=null?`<div class="resume champ"><p>Tournament winners</p><h2>${esc(pairNames(c.teams[b.champ].p))}</h2></div>`:`<p class="hint">This one ended before there was a winner.</p>`):cupCard("cup");
   return `<section class="page wide cup" aria-label="Tournament">${pageHead("Tournament",{back:true})}
-    <p class="hint">${KIND[c.kind]}, ${count(c.teams.length,"team")}, ${gameLabel(c.g)} to ${c.s.target}</p>
+    <p class="hint">${KIND[c.kind]}, ${count(c.teams.length,"team")}, ${gameLabel(c.g)}${c.s.target?" to "+c.s.target:""}</p>
     ${won}${table}${rounds}
     ${!now?"":b.champ!=null?`<button class="ghost full" data-action="cup-done">Done</button>`:`<button class="ghost danger ${ui.sure?"sure":""}" data-action="cup-end">${ui.sure?"Tap again to end the tournament":"End the tournament early"}</button>`}</section>`;
 }
@@ -189,7 +189,7 @@ function cupSetup(){
     ${seg("Format","kind",[["ko","Knockout"],["rr","Round robin"]],d.kind,"cup-set")}
     <p class="hint">${d.kind==="ko"?"Lose once and you're out.":"Every team plays every other team once. Most wins takes it."}</p>
     ${seg("Game","g",pairGames().map(g=>[g,gameLabel(g)]),d.g,"cup-set")}
-    ${seg(gameEnds(d.g),"target",gameTargets(d.g).map(v=>[v,v]),d.target,"cup-set")}
+    ${gameTargets(d.g).length?seg(gameEnds(d.g),"target",gameTargets(d.g).map(v=>[v,v]),d.target,"cup-set"):`<p class="hint">A Trix match is 20 rounds.</p>`}
     <div class="sec-head"><h3>Who's in</h3><small>${count(n,"person","people")}</small></div>
     ${choosePeople(ui.sel,"sel")}${addPersonForm()}
     ${past.length?`<details><summary>Past tournaments (${past.length})</summary><div class="group">${past.map(c=>{const w=cupBoard(c,archiveList()).champ; return `<button class="line" data-action="cup-past" data-id="${esc(c.id)}"><span class="line-main"><b>${w!=null?esc(pairNames(c.teams[w].p)):"No winner"}</b><small>${esc(nightName(nightKey(c.at)))}, ${KIND[c.kind].toLowerCase()}, ${gameLabel(c.g)}</small></span><span class="line-end">${ICON.next}</span></button>`}).join("")}</div></details>`:""}
