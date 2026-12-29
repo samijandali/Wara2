@@ -10,6 +10,7 @@ import crypto from "node:crypto";
 import { fileURLToPath } from "node:url";
 
 const ROOT = path.dirname(fileURLToPath(import.meta.url));
+const VERSION = JSON.parse(fs.readFileSync(path.join(ROOT, "package.json"), "utf8")).version;
 const PUBLIC_DIR = path.join(ROOT, "public");
 const PORT = Number(process.env.PORT || 8080);
 const HOST = process.env.HOST || "0.0.0.0";
@@ -207,26 +208,26 @@ const LOGIN_PAGE = (error, next = "/") => `<!DOCTYPE html>
 <title>Wara2 · Sign in</title>
 <style>
 *{box-sizing:border-box}html,body{height:100%;margin:0}
-body{background:#0c2225;color:#f6ead1;font:600 17px/1.4 "Trebuchet MS",system-ui,sans-serif;display:grid;place-items:center;padding:24px max(24px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(24px,env(safe-area-inset-left))}
-main{width:min(380px,100%);display:flex;flex-direction:column;gap:18px}
-img{width:88px;height:88px;border-radius:22px}
-h1{margin:0;font:800 2.6rem/1 "Arial Black",Impact,system-ui,sans-serif;letter-spacing:.01em}
-h1 span{color:#f4b23e;font-size:.55em;margin-left:10px}
+body{background:#0c2225;color:#f6ead1;font:600 17px/1.4 system-ui,sans-serif;display:grid;place-items:center;padding:24px max(24px,env(safe-area-inset-right)) max(24px,env(safe-area-inset-bottom)) max(24px,env(safe-area-inset-left))}
+main{width:min(360px,100%);display:flex;flex-direction:column;gap:16px}
+img{width:72px;height:72px;border-radius:16px}
+h1{margin:0;font:800 2.4rem/1 system-ui,sans-serif;letter-spacing:-.02em}
+h1 span{color:#a6c2bb;font-size:.6em;margin-left:8px}
 p{margin:0;color:#a6c2bb}
+form{display:flex;flex-direction:column;gap:16px;margin-top:8px}
 label{display:flex;flex-direction:column;gap:6px}
-input{font:600 1.15rem system-ui,sans-serif;padding:14px 16px;border-radius:14px;border:2px solid #2a5f66;background:#123338;color:#f6ead1;width:100%}
-input:focus{outline:3px solid #f4b23e;outline-offset:2px}
-button{font:800 1.3rem system-ui,sans-serif;background:#f4b23e;color:#0c2225;border:0;border-radius:14px;padding:16px;cursor:pointer;box-shadow:0 5px 0 #a8701a}
-button:active{transform:translateY(3px);box-shadow:0 2px 0 #a8701a}
-.err{background:rgba(255,96,71,.18);border:1px solid #ff6047;color:#ffd6cf;border-radius:12px;padding:10px 14px}
+input{font:600 1.15rem system-ui,sans-serif;padding:14px 16px;border-radius:12px;border:2px solid #43706f;background:#16373a;color:#f6ead1;width:100%}
+input:focus-visible,button:focus-visible{outline:3px solid #f4b23e;outline-offset:2px}
+button{font:800 1.15rem system-ui,sans-serif;background:#f6ead1;color:#0c2225;border:0;border-radius:12px;padding:16px;min-height:56px;cursor:pointer}
+button:active{background:#e3d5b8}
+.err{background:#4a1d17;color:#ffd6cf;border-radius:12px;padding:12px 14px}
 </style></head><body><main>
 <img src="/icons/icon-192.png" alt="">
 <h1>Wara2 <span>ورق</span></h1>
-<p>Scores for Tarneeb and Likha. Enter the password to keep score.</p>
+<p>Scores for Tarneeb and Likha.</p>
 ${error ? `<div class="err" role="alert">${error}</div>` : ""}
 <form method="post" action="/login"><input type="hidden" name="next" value="${escAttr(next)}">
 <label>Password<input type="password" name="password" autocomplete="current-password" required autofocus></label>
-<div style="height:14px"></div>
 <button type="submit">Sign in</button>
 </form>
 </main></body></html>`;
@@ -421,7 +422,7 @@ function archiveList() {
 async function handleApi(req, res, url) {
   const p = url.pathname;
 
-  if (p === "/api/health") return json(res, 200, { ok: true, uptime: Math.round(process.uptime()) });
+  if (p === "/api/health") return json(res, 200, { ok: true, version: VERSION, uptime: Math.round(process.uptime()) });
   if (!sessionOk(req)) return json(res, 401, { error: "Sign in first", login: "/login" });
   if (p === "/api/config") return json(res, 200, { auth: Boolean(APP_PASSWORD) });
   if (req.method !== "GET" && !sameOrigin(req)) return json(res, 403, { error: "Cross-site request blocked" });

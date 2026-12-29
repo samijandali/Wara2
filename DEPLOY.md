@@ -153,6 +153,8 @@ Optional weekly backup with cron (`crontab -e`):
 
 Push to the branch, then on the server `./deploy.sh main` from the main folder. Open phones pick up the new version the next time the app is opened (the service worker always tries the network first).
 
+To check what's running: `curl -s localhost:3101/api/health` prints the version, and the app shows the same number at the bottom of More.
+
 ## Environment variables
 
 | Variable       | Default | What it does |

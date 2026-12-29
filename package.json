@@ -1,6 +1,6 @@
 {
   "name": "wara2",
-  "version": "1.0.0",
+  "version": "2.0.0",
   "description": "Scoreboard for Tarneeb and Likha nights: the board on the TV, your phone as the remote.",
   "private": true,
   "type": "module",

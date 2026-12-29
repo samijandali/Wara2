@@ -6,8 +6,8 @@ Scoreboard for Tarneeb and Likha nights. The board goes up on the TV, and your p
 
 - **Behind a password:** one shared password for your crew. Each device signs in once.
 - **Players, not names:** pick everyone from one shared list when you set up a game. Stats follow each person, whoever they partner with: wins, bids made, sets, kaboots, best partner, Queens eaten. Each phone says who's holding it, for My stats.
-- **Tarneeb:** two teams of two, bids 7 to 13. Pick the team and the tricks they took. Add the bid only when they got set.
-- **Likha:** four seats around a table, the Queen of ♠ and 10♦ (with doubling), hearts counted with a "rest" button, lowest score wins.
+- **Tarneeb:** two teams of two, bids 7 to 13. Tap the bidder and the tricks they took. Add the bid only when they got set. The whole round fits on one phone screen.
+- **Likha:** four seats around a table, the Queen of ♠ and 10♦ (with doubling), one row a player for everything they took, a "Rest" button for the remaining hearts, lowest score wins.
 - **Phone as the remote:** open the same address on the laptop plugged into the TV and on your phones. Every round shows up on every screen right away.
 - **Made for phones:** installs to the Home Screen and opens full screen. It keeps the screen awake during a game, vibrates on Android, works offline, and catches up when it's back online.
 - **Quick start:** "Same crew as last time?" deals a new game in one tap, with your house rules remembered.
@@ -17,7 +17,8 @@ Scoreboard for Tarneeb and Likha nights. The board goes up on the TV, and your p
 - **Scan to join:** the TV shows a QR code that opens that table on a phone (the password is still needed).
 - **Seasons, streaks and head to head:** the Hall of Shame shows one month or all time. A night runs until 6 in the morning, so late games count for the night before.
 - **Night recap:** a picture with the night's winner, best pair and worst set, ready for the group chat.
-- **Seat picker:** tap a seat and pick from the list (people with the app open show first), or shuffle teams.
+- **Seat picker:** tap four names in a row to fill the seats (people with the app open show first), or shuffle.
+- **Four tabs:** Play, Stats, Players and More. The version number is at the bottom of More.
 - **Hall of Shame:** all-time stats per person (sets, kaboots, Queens eaten, who owes the tea), a score chart and a shot clock for slow players.
 
 ## Run it locally
@@ -42,7 +43,7 @@ See [DEPLOY.md](DEPLOY.md). On the server:
 
 ## Screens
 
-The address picks the layout, and the Screens sheet in the app switches it:
+The address picks the layout, and More > Screens and TV switches it:
 
 | Address  | Layout |
 |----------|--------|

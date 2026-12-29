@@ -60,6 +60,9 @@ after(() => srv.proc.kill());
 
 test("everything but health, icons and the manifest needs a sign-in", async () => {
   assert.equal((await fetch(srv.base + "/api/health")).status, 200);
+  const { version } = await (await fetch(srv.base + "/api/health")).json();
+  const shown = fs.readFileSync(path.join(ROOT, "public/app.js"), "utf8").match(/const VERSION="([^"]+)"/)[1];
+  assert.equal(version, shown, "package.json and the version under More should match");
   assert.equal((await fetch(srv.base + "/api/state")).status, 401);
   assert.equal((await fetch(srv.base + "/app.js")).status, 401);
   const page = await fetch(srv.base + "/", { redirect: "manual" });

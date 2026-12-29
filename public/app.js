@@ -1,4 +1,7 @@
-/* ---------- Copy: Ammo speaks Lebanese, in Arabizi ---------- */
+/* Shown under More, and by /api/health. Keep it the same as package.json. */
+const VERSION="2.0.0";
+
+/* ---------- Copy ---------- */
 const TEAM_NAMES=["Yalla Habibi FC","The Overbidders","Abu Kaboot & Sons","Team Inshallah","The Tarneeb Mafia","Za'atar Assassins","Teta's Favorites","Shawarma Superstars","Kaak Kings","Card Sharks of Beirut","Wallah Kenna Rab7anin","Team Ma Ba3ref","El Arguile Gang","Khalas Crew","Hummus Among Us","Allo? Kaboot?","Sare2in el Tricks","Set Again FC","Wara2 Ammo","Manou2che Mafia"];
 const AWARDS=[
   {k:"kab",ar:"Malek el Kaboot",en:"Kaboot king",unit:n=>n+" kaboot"+(n===1?"":"s")},
@@ -40,7 +43,7 @@ const tableName=()=>(TABLES.find(t=>t.id===TABLE)||{}).name||"Table 1";
 let localArchive=[];
 let flash=null;
 /* Per-screen view: every open lands on the start screen; the game itself is shared. */
-let ui={screen:"start",pick:null}, draft=null;
+let ui={screen:"start",pick:null}, draft=null, atBoard=false;
 const inProgress=()=>{const G=S.game==="likha"?S.l:S.t;return !G.over&&(G.rounds.length>0||Date.now()-(S.dealtAt||0)<6*3600e3)};
 /* ---------- Players ----------
    The player list lives on the server. Games store player ids, so stats follow
@@ -132,11 +135,11 @@ const SEAT_LABEL={s:"Bottom",e:"Right",n:"Top",w:"Left"};
 const seatMap=()=>S.l.s.dir==="cw"?["s","w","n","e"]:["s","e","n","w"];
 const PCOL=["var(--saffron)","var(--ice)","var(--mint)","var(--pink)"];
 const lcol=i=>S.l.s.partners?(i%2?"var(--ice)":"var(--saffron)"):PCOL[i];
-const DIE='<svg width="22" height="22" viewBox="0 0 24 24" aria-hidden="true"><rect x="3" y="3" width="18" height="18" rx="4" fill="none" stroke="currentColor" stroke-width="2"/><circle cx="8.5" cy="8.5" r="1.6" fill="currentColor"/><circle cx="15.5" cy="15.5" r="1.6" fill="currentColor"/><circle cx="12" cy="12" r="1.6" fill="currentColor"/></svg>';
 function mode(){
   const h=(location.hash||"").replace("#","");
   if(h==="tv"||h==="remote"||h==="both") return h;
-  return innerWidth<720?"remote":"both";
+  // a phone on its side is wide but still a phone
+  return innerWidth<720||Math.min(screen.width,screen.height)<500?"remote":"both";
 }
 
 /* ---------- Effects (fire on every synced screen) ---------- */
@@ -215,7 +218,7 @@ function openEdit(k){
 }
 function editHTML(){
   const isT=S.game==="tarneeb", f=isT?tFields(edit.e,true):lFields(edit.e,true);
-  return `<h2>Fix round ${edit.k+1}</h2>${f.html}
+  return `<h2>Fix round ${edit.k+1}</h2>${f.html}${f.msg}
     <button class="go" data-action="edit-save" ${f.ok?"":"disabled"}>Save round ${edit.k+1}</button>
     <div class="row spread"><button class="ghost danger ${edit.sure?"sure":""}" data-action="edit-delete">${edit.sure?"Tap again to delete":"Delete round"}</button><button class="ghost" data-action="close">Cancel</button></div>`;
 }
@@ -298,6 +301,21 @@ function awardWinner(stats,k){
   return {p:best,v:shown};
 }
 
+/* ---------- Icons ---------- */
+const icon=(d,s=24)=>`<svg class="i" width="${s}" height="${s}" viewBox="0 0 24 24" aria-hidden="true" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">${d}</svg>`;
+const ICON={
+  undo:icon('<path d="M8 5 4 9l4 4"/><path d="M4 9h10a5.5 5.5 0 0 1 0 11H9"/>'),
+  clock:icon('<circle cx="12" cy="13.5" r="7.5"/><path d="M12 9.5v4l2.5 1.5M9.5 2.5h5"/>'),
+  dots:icon('<g fill="currentColor" stroke="none"><circle cx="5" cy="12" r="2"/><circle cx="12" cy="12" r="2"/><circle cx="19" cy="12" r="2"/></g>'),
+  back:icon('<path d="m14.5 5-7 7 7 7"/>'),
+  next:icon('<path d="m9.5 5 7 7-7 7"/>',18),
+  die:icon('<rect x="3.5" y="3.5" width="17" height="17" rx="4"/><g fill="currentColor" stroke="none"><circle cx="8.5" cy="8.5" r="1.6"/><circle cx="15.5" cy="15.5" r="1.6"/><circle cx="12" cy="12" r="1.6"/></g>',20)
+};
+const iconBtn=(a,ic,label,extra="")=>`<button class="icon" data-action="${a}" aria-label="${label}" title="${label}" ${extra}>${ICON[ic]}</button>`;
+const YOU=id=>id&&id===P.me?' <span class="you">you</span>':"";
+/* Title row for a page. Pages opened from another page get a back button. */
+const pageHead=(title,{back=false,ar="",end=""}={})=>`<div class="page-head">${back?iconBtn("back","back","Back"):""}<h2>${title}${ar?` <span lang="ar">${ar}</span>`:""}</h2>${end}</div>`;
+
 /* ---------- Views ---------- */
 function floatEl(g,i){
   if(!flash||flash.g!==g||!flash.d[i]) return "";
@@ -305,247 +323,202 @@ function floatEl(g,i){
   return `<span class="float ${good?"up":"down"}">${sgn(v)}</span>`;
 }
 function bump(g,i){return flash&&flash.g===g&&flash.d[i]?"bump":""}
-function histHead(title){
-  return `<div class="hist-head"><h3>${title}</h3><div class="mini-seg" role="group" aria-label="History view">
-    <button class="${P.hview==="table"?"on":""}" data-action="hview" data-v2="table" aria-pressed="${P.hview==="table"}">Rounds</button>
-    <button class="${P.hview==="chart"?"on":""}" data-action="hview" data-v2="chart" aria-pressed="${P.hview==="chart"}">Chart</button></div></div>`;
+
+/* The round list and the running-score chart. Phones and the TV show both; the
+   laptop has less room next to the entry pad, so it switches between them. */
+function historyBox(list,n){
+  const m=mode(), chart=`<div id="chart"></div>`;
+  if(!n) return `<div class="history"><p class="hint empty">No rounds yet. They show up here as you enter them.</p></div>`;
+  if(m==="remote") return `<div class="history">${n>1?chart:""}${list}</div>`;
+  if(m==="tv") return `<div class="history split"><div class="hist-body">${list}</div>${chart}</div>`;
+  const b=(v,l)=>`<button data-action="hview" data-v2="${v}" aria-pressed="${P.hview===v}">${l}</button>`;
+  return `<div class="history"><div class="mini-seg" role="group" aria-label="History view">${b("table","Rounds")}${b("chart","Chart")}</div><div class="hist-body">${P.hview==="chart"?chart:list}</div></div>`;
 }
+/* Phone layout during a game: one bar on top, the scores, then the round or the history. */
+function phoneView(strip,entry,list,n,over){
+  const hist=P.rtab==="hist", tab=(v,on,l)=>`<button role="tab" aria-selected="${on}" data-action="rtab" data-v2="${v}">${l}</button>`;
+  return `<section class="phone" aria-label="Scores and round entry">
+    ${TABLES.length>1?`<button class="table-tag" data-action="tables">${esc(tableName())}</button>`:""}
+    <div class="gbar"><div class="rtabs" role="tablist" aria-label="Round or history">${tab("entry",!hist,over?"Result":"Round "+(n+1))}${tab("hist",hist,"History")}</div>
+      ${iconBtn("undo","undo","Undo last round",n?"":"disabled")}${iconBtn("clock","clock","Shot clock")}${iconBtn("gmenu","dots","Game menu")}</div>
+    ${strip}
+    ${hist?historyBox(list,n):`<div class="entry">${entry}</div>`}
+  </section>`;
+}
+const boardView=(label,board,entry,list,n)=>`<section class="board" aria-label="${label}">${board}${historyBox(list,n)}</section>
+  <aside class="entry" aria-label="Enter a round">${entry}</aside>`;
+/* The result of what's been tapped in so far, right above the button that saves it. */
+const dock=(msg,action,ok,label)=>`<div class="dock">${msg}<button class="go" data-action="${action}" ${ok?"":"disabled"}>${label}</button></div>`;
+const editCell=k=>`<td class="ed"><button class="linkish" data-action="edit-round" data-v="${k}" aria-label="Fix round ${k+1}">Fix</button></td>`;
 
 function tarneebView(){
-  const T=S.t, tot=tTotals(), s=T.s;
-  const lead=tot[0]===tot[1]?-1:(tot[0]>tot[1]?0:1);
+  const T=S.t, tot=tTotals(), s=T.s, n=T.rounds.length, phone=mode()==="remote";
+  const lead=T.over?T.over.w:tot[0]===tot[1]?-1:(tot[0]>tot[1]?0:1);
   const card=i=>{
     const sc=tot[i], pct=Math.max(0,Math.min(100,sc/s.target*100));
-    const sets=T.rounds.filter(r=>r.b===i&&r.tr<r.bid).length;
-    const kab=T.rounds.filter(r=>r.b===i&&r.tr===13).length;
-    const pills=[];
-    if(T.e.b===i) pills.push(`<span class="pill">${T.e.p!=null&&tplayer(i,T.e.p)?esc(tplayer(i,T.e.p))+" bids":"Bidding"}${T.e.bid?" "+T.e.bid:""}</span>`);
-    if(T.over&&T.over.w===i) pills.push(`<span class="pill cool">Winner</span>`);
-    else if(lead===i&&T.rounds.length) pills.push(`<span class="pill">Leading</span>`);
-    if(sc<0) pills.push(`<span class="pill hot">Below zero</span>`);
-    return `<article class="card t${i} ${lead===i?"lead":""}">
-      <div class="pills">${pills.join("")}</div>
-      <div class="card-head">
-        <input class="name" id="tname${i}" data-name="t-${i}" value="${esc(T.teams[i])}" maxlength="30" aria-label="Team ${i+1} name" spellcheck="false">
-        <button class="icon" data-action="dice" data-v="${i}" title="Random team name" aria-label="Give team ${i+1} a random name">${DIE}</button>
-      </div>
-      ${tpair(i)?`<div class="who">${esc(tpair(i))}</div>`:""}
-      <div class="score-wrap"><div class="score ${sc<0?"neg":""} ${bump("t",i)}">${fmt(sc)}</div>${floatEl("t",i)}</div>
+    const sets=T.rounds.filter(r=>r.b===i&&r.tr<r.bid).length, kab=T.rounds.filter(r=>r.b===i&&r.tr===13).length;
+    const bidding=!phone&&!T.over&&T.e.b===i;
+    const state=T.over?(T.over.w===i?"Winner":""):bidding?`${T.e.p!=null&&tplayer(i,T.e.p)?esc(tplayer(i,T.e.p))+" bids":"Bidding"}${T.e.bid?" "+T.e.bid:""}`:Math.max(0,s.target-sc)+" to go";
+    return `<article class="team t${i} ${lead===i?"lead":""} ${bidding?"bidding":""}">
+      <h3 class="tm-name">${esc(tname(i))}</h3><p class="tm-who">${esc(tpair(i))}</p>
+      <div class="tm-score"><b class="${sc<0?"neg":""} ${bump("t",i)}">${fmt(sc)}</b>${floatEl("t",i)}<span class="tm-state">${state}</span></div>
       <div class="meter" aria-hidden="true"><span style="width:${pct}%"></span></div>
-      <div class="meta"><span><b>${Math.max(0,s.target-sc)}</b> to go</span><span>Set <b>${sets}×</b></span><span>Kaboot <b>${kab}×</b></span><span>Games won <b>${T.wins[i]}</b></span></div>
+      <p class="tm-meta"><span>Set <b>${sets}×</b></span><span>Kaboot <b>${kab}×</b></span><span>Games won <b>${T.wins[i]}</b></span></p>
     </article>`;
   };
-  let hist=`<p class="hint">No rounds yet.</p>`;
-  if(T.rounds.length&&P.hview==="chart") hist=`<div id="chart"></div>`;
-  else if(T.rounds.length&&mode()==="remote") hist=tCards();
-  else if(T.rounds.length){
-    const run=[0,0];
-    const rows=T.rounds.map((r,k)=>{
-      run[0]+=r.d[0];run[1]+=r.d[1];
-      const made=r.tr>=r.bid;
-      const cell=j=>`<td class="${r.d[j]>0?"pos":r.d[j]<0?"negv":""}">${sgn(r.d[j])}<small>${fmt(run[j])}</small></td>`;
-      return `<tr class="${made?"":"set"}" data-action="edit-round" data-v="${k}"><td>${k+1}</td><td><span class="dot t${r.b}"></span>${esc(bidder(r))}${made?"":" <em>SET</em>"}</td><td>${r.auto?"-":r.bid}</td><td>${r.tr}${r.tr===13?"<em>Kaboot</em>":""}</td>${cell(0)}${cell(1)}${editCell(k)}</tr>`;
-    }).reverse().join("");
-    hist=`<table><thead><tr><th>#</th><th>Bid by</th><th>Bid</th><th>Took</th><th>${esc(tname(0))}</th><th>${esc(tname(1))}</th><th></th></tr></thead><tbody>${rows}</tbody></table>`;
-  }
-  if(mode()==="remote") return phoneView(miniT(),tEntry(),"Rounds",hist,S.t.rounds.length+1,!!S.t.over);
-  return `<section class="board" aria-label="Tarneeb scores">
-    <div class="teams">${card(0)}<div class="vs"><strong>VS</strong><small>first to<br>${s.target}</small></div>${card(1)}</div>
-    <div class="history">${histHead("Rounds")}<div class="hist-body">${hist}</div></div>
-  </section>
-  <aside class="entry" aria-label="Enter a round">${tEntry()}</aside>`;
+  const teams=`<div class="teams">${card(0)}${card(1)}</div>`;
+  if(phone) return phoneView(teams,tEntry(),tCards(),n,!!T.over);
+  const run=[0,0];
+  const rows=T.rounds.map((r,k)=>{
+    run[0]+=r.d[0];run[1]+=r.d[1];
+    const cell=j=>`<td class="${r.d[j]>0?"pos":r.d[j]<0?"negv":""}">${sgn(r.d[j])}<small>${fmt(run[j])}</small></td>`;
+    return `<tr data-action="edit-round" data-v="${k}"><td>${k+1}</td><td><span class="dot t${r.b}"></span>${esc(bidder(r))}</td><td>${r.auto?"-":r.bid}</td><td>${r.tr}${tag(r)}</td>${cell(0)}${cell(1)}${editCell(k)}</tr>`;
+  }).reverse().join("");
+  return boardView("Tarneeb scores",teams,tEntry(),`<table><thead><tr><th>#</th><th>Bid by</th><th>Bid</th><th>Took</th><th class="c0">${esc(tname(0))}</th><th class="c1">${esc(tname(1))}</th><th></th></tr></thead><tbody>${rows}</tbody></table>`,n);
 }
-const editCell=k=>`<td class="ed"><button class="linkish" data-action="edit-round" data-v="${k}" aria-label="Fix round ${k+1}">Fix</button></td>`;
+const tag=r=>r.tr<r.bid?' <em class="tag bad">Set</em>':r.tr===13?' <em class="tag">Kaboot</em>':"";
 /* Phone history: one tappable row a round, newest first. */
 function tCards(){
   const run=[0,0];
   return `<div class="rounds">${S.t.rounds.map((r,k)=>{
-    run[0]+=r.d[0];run[1]+=r.d[1]; const made=r.tr>=r.bid;
+    run[0]+=r.d[0];run[1]+=r.d[1];
     return `<button class="rd" data-action="edit-round" data-v="${k}"><span class="rd-n">${k+1}</span>
-      <span class="rd-t"><b class="c${r.b}">${esc(bidder(r))}</b>${made?"":" <em>SET</em>"}${r.tr===13?" <em>Kaboot</em>":""}<small>${r.auto?"":"bid "+r.bid+", "}took ${r.tr}</small></span>
-      <span class="rd-d"><b><i class="c0">${sgn(r.d[0])}</i> <i class="c1">${sgn(r.d[1])}</i></b><small>${fmt(run[0])} to ${fmt(run[1])}</small></span></button>`;
+      <span class="rd-t"><b class="c${r.b}">${esc(bidder(r))}</b>${tag(r)}<small>${r.auto?"":"Bid "+r.bid+", "}${r.auto?"Took":"took"} ${r.tr}</small></span>
+      <span class="rd-d"><b><i class="c0">${sgn(r.d[0])}</i><i class="c1">${sgn(r.d[1])}</i></b><small>${fmt(run[0])} to ${fmt(run[1])}</small></span></button>`;
   }).reverse().join("")}</div><p class="hint">Tap a round to fix or delete it.</p>`;
 }
+const took=(r,i)=>`${r.q===i?`<span class="mk">♠Q${r.qd?"×2":""}</span>`:""}${r.d===i?`<span class="mk r">10♦${r.dd?"×2":""}</span>`:""}`;
 function lCards(){
   const run=[0,0,0,0];
   return `<div class="rounds">${S.l.rounds.map((r,k)=>{
     r.p.forEach((v,i)=>run[i]+=v);
     return `<button class="rd" data-action="edit-round" data-v="${k}"><span class="rd-n">${k+1}</span>
-      <span class="rd-four">${r.p.map((v,i)=>`<span><small>${esc(pname(i))}</small><b style="color:${lcol(i)}">${v?"+"+v:"0"}</b>${r.q===i?`<span class="mk">♠Q${r.qd?"×2":""}</span>`:""}${r.d===i?`<span class="mk r">10♦${r.dd?"×2":""}</span>`:""}<small>${run[i]}</small></span>`).join("")}</span></button>`;
+      <span class="rd-four">${r.p.map((v,i)=>`<span style="--c:${lcol(i)}"><small>${esc(pname(i))}</small><b>${v?"+"+v:"0"}</b>${took(r,i)}<small>${run[i]}</small></span>`).join("")}</span></button>`;
   }).reverse().join("")}</div><p class="hint">Tap a round to fix or delete it.</p>`;
 }
-function phoneView(mini,entry,histTitle,hist,n,over){
-  const tab=P.rtab==="hist"?"hist":"entry";
-  return `<aside class="entry phone" aria-label="Scores and round entry">${mini}
-    <div class="rtabs" role="tablist" aria-label="Phone view">
-      <button role="tab" aria-selected="${tab==="entry"}" data-action="rtab" data-v2="entry">${over?"Game over":"Round "+n}</button>
-      <button role="tab" aria-selected="${tab==="hist"}" data-action="rtab" data-v2="hist">History</button>
-    </div>
-    ${tab==="hist"?`<div class="history r-hist">${histHead(histTitle)}<div class="hist-body">${hist}</div></div>`:entry}
-  </aside>`;
-}
-function miniT(){
-  const tot=tTotals(), lead=tot[0]===tot[1]?-1:(tot[0]>tot[1]?0:1);
-  return `<div class="mini two">${[0,1].map(i=>`<div class="${lead===i?"lead":""}" style="--c:${i?"var(--ice)":"var(--saffron)"}"><span>${esc(tname(i))}</span><b>${fmt(tot[i])}</b></div>`).join("")}</div>`;
-}
+
 /* The Tarneeb round form, for the entry pad and for fixing a round (ed). */
 function tFields(e,ed){
   const at=ed?' data-ed="1"':"", chip=(act,v,on,label,cls="",j=null)=>`<button class="chip ${cls} ${on?"on":""}" data-action="${act}" data-v="${v}"${j==null?"":` data-p="${j}"`}${at} aria-pressed="${on}">${label}</button>`;
   const named=[0,1].every(i=>[0,1].every(j=>tplayer(i,j)));
-  const who=named
-    ? `<div class="two">${[0,1].map(i=>`<div class="bidders t${i}"><small>${esc(tname(i))}</small>${[0,1].map(j=>chip("t-b",i,e.b===i&&e.p===j,esc(tplayer(i,j)),"wide t"+i,j)).join("")}</div>`).join("")}</div>`
-    : `<div class="two">${[0,1].map(i=>chip("t-b",i,e.b===i,esc(tname(i)),"wide t"+i)).join("")}</div>`;
-  const tricks=Array.from({length:14},(_,v)=>chip("t-tr",v,e.tr===v,v)).join("");
-  const bids=[7,8,9,10,11,12,13].map(v=>chip("t-bid",v,e.bid===v,v+(v===13?"<sub>kaboot</sub>":""))).join("");
-  const r=tRound(e,S.t.s);
-  let prev=`<div class="preview wait">Pick who won the bid and how many tricks they took. Add the bid only if they got set.</div>`;
-  if(e.b!=null&&e.tr!=null&&!r) prev=`<div class="preview bad"><b>That's a set</b><span>Under 7 tricks can't make any bid. Pick what they bid so the set is scored right.</span></div>`;
+  const who=`<div class="two">${[0,1].map(i=>named
+    ? `<div class="bidders"><small class="c${i}">${esc(tname(i))}</small>${[0,1].map(j=>chip("t-b",i,e.b===i&&e.p===j,esc(tplayer(i,j)),"wide t"+i,j)).join("")}</div>`
+    : chip("t-b",i,e.b===i,esc(tname(i)),"wide t"+i)).join("")}</div>`;
+  const tricks=Array.from({length:14},(_,v)=>chip("t-tr",v,e.tr===v,v,v<7?"low":"")).join("");
+  const bids=[7,8,9,10,11,12,13].map(v=>chip("t-bid",v,e.bid===v,v)).join("");
+  const r=tRound(e,S.t.s), needBid=e.b!=null&&e.tr!=null&&!r;
+  let msg="";
+  if(needBid) msg=`<p class="msg bad" role="status"><b>That's a set.</b> Pick what they bid.</p>`;
   else if(r){
     const made=r.tr>=r.bid;
-    prev=`<div class="preview ${made?"good":"bad"}"><b>${made?(r.tr===13?"KABOOT!":"Made it!"):"SET!"}</b><span>${esc(tname(0))} ${sgn(r.d[0])} · ${esc(tname(1))} ${sgn(r.d[1])}</span>${r.auto?`<span class="hint">No bid entered, so it counts as made.</span>`:""}</div>`;
+    msg=`<p class="msg ${made?"good":"bad"}" role="status"><b>${made?(r.tr===13?"Kaboot":"Made it"):"Set"}</b><span><i class="c0">${esc(tname(0))} ${sgn(r.d[0])}</i><i class="c1">${esc(tname(1))} ${sgn(r.d[1])}</i></span></p>`;
   }
-  return {ok:!!r,html:`
-    <div class="step"><div class="step-label"><span><span class="n">1</span>Who won the bid?</span>${ed&&named&&e.b!=null&&e.p==null?`<small class="hint">${esc(tname(e.b))}, player not saved</small>`:""}</div>${who}</div>
-    <div class="step"><div class="step-label"><span><span class="n">2</span>Tricks they took</span></div><div class="chips">${tricks}</div></div>
-    <div class="step"><div class="step-label"><span><span class="n">3</span>Their bid</span><small class="hint">only if they got set</small></div><div class="chips">${bids}</div></div>
-    ${prev}`};
+  return {ok:!!r,msg,html:`
+    <div class="step"><div class="step-label"><span>Who won the bid?</span>${ed&&named&&e.b!=null&&e.p==null?`<small>${esc(tname(e.b))}, player not saved</small>`:""}</div>${who}</div>
+    <div class="step"><div class="step-label"><span>Tricks they took</span></div><div class="chips">${tricks}</div></div>
+    <div class="step ${needBid?"need":""}"><div class="step-label"><span>Their bid</span><small>Only if they got set</small></div><div class="chips">${bids}</div></div>`};
+}
+/* Before anything is tapped, the bar shows the last round, so a typo is one tap to fix. */
+function lastRound(text){
+  const n=gameNow().rounds.length;
+  return n?`<p class="msg last"><span>Round ${n}: ${text}</span><button class="linkish" data-action="edit-round" data-v="${n-1}">Fix</button></p>`:"";
 }
 function tEntry(){
-  const T=S.t;
-  if(T.over) return overPanel(tname(T.over.w)+" won this one.");
-  const f=tFields(T.e);
-  return `<h2>Round ${T.rounds.length+1} <small>13 tricks per hand</small></h2>${f.html}
-    <button class="go" data-action="t-commit" ${f.ok?"":"disabled"}>Lock it in</button>`;
+  const T=S.t; if(T.over) return overPanel();
+  const f=tFields(T.e), l=T.rounds.at(-1), idle=T.e.b==null&&T.e.tr==null;
+  const msg=f.msg||(idle&&l?lastRound(`${esc(bidder(l))} ${l.tr<l.bid?"got set":"made it"}, ${l.d.map(sgn).join(" / ")}`):`<p class="msg">${idle?"Pick the bidder and their tricks.":T.e.b==null?"Now pick who won the bid.":"Now pick the tricks they took."}</p>`);
+  return `<h2 class="pad-title">Round ${T.rounds.length+1}</h2>${f.html}${dock(msg,"t-commit",f.ok,"Save round")}`;
 }
 
 function likhaView(){
-  const L=S.l, tot=lTotals(), s=L.s, started=L.rounds.length>0;
-  const mn=Math.min(...tot), dealer=L.rounds.length%4;
-  const seats=seatMap();
+  const L=S.l, tot=lTotals(), s=L.s, n=L.rounds.length, dealer=n%4, seats=seatMap();
+  const pair=[tot[0]+tot[2],tot[1]+tot[3]], mn=Math.min(...tot), phone=mode()==="remote";
+  const leads=i=>L.over?likhaSides(L.over).win.includes(i):n>0&&(s.partners?pair[0]!==pair[1]&&pair[i%2]===Math.min(...pair):tot[i]===mn);
+  const lost=i=>L.over&&likhaSides(L.over).lose.includes(i);
+  if(phone){
+    const strip=s.partners
+      ? `<div class="teams">${[0,1].map(k=>`<article class="team t${k} ${leads(k)?"lead":""}"><h3 class="tm-name">${esc(pairName(k))}</h3><p class="tm-who">${tot[k]} and ${tot[k+2]}</p>
+          <div class="tm-score"><b>${pair[k]}</b><span class="tm-state">${L.over?(leads(k)?"Winners":""):Math.max(0,s.target-pair[k])+" left"}</span></div></article>`).join("")}</div>`
+      : `<div class="quad">${[0,1,2,3].map(i=>`<article class="${leads(i)?"lead":""} ${!L.over&&tot[i]>=s.target-20?"danger":""}" style="--c:${lcol(i)}"><h3>${esc(pname(i))}</h3><b class="${bump("l",i)}">${tot[i]}</b></article>`).join("")}</div>`;
+    return phoneView(strip,lEntry(),lCards(),n,!!L.over);
+  }
   const card=i=>{
     const sc=tot[i], pct=Math.max(0,Math.min(100,sc/s.target*100));
     const qs=L.rounds.filter(r=>r.q===i).length, ds=L.rounds.filter(r=>r.d===i).length;
-    const danger=sc>=s.target-20&&!L.over;
-    const pills=[];
-    if(dealer===i&&!L.over) pills.push(`<span class="pill deal">Deals</span>`);
-    if(L.over&&!L.over.partners&&L.over.win===i) pills.push(`<span class="pill cool">Winner</span>`);
-    else if(L.over&&!L.over.partners&&L.over.lose===i) pills.push(`<span class="pill hot">Owes tea</span>`);
-    else if(started&&sc===mn&&!L.over) pills.push(`<span class="pill cool">Leading</span>`);
-    if(danger) pills.push(`<span class="pill hot">Danger zone</span>`);
-    return `<article class="card seat pos-${seats[i]} ${started&&sc===mn?"lead":""} ${danger?"danger":""}" style="--c:${lcol(i)}" ${dealer===i&&!L.over?'data-dealer="1"':""}>
-      <div class="pills">${pills.join("")}</div>
-      <div class="card-head"><span class="name">${esc(pname(i))}${L.players[i]&&L.players[i]===P.me?' <small class="you">you</small>':""}</span></div>
-      <div class="seat-body">
-        <div class="score-wrap"><div class="score ${bump("l",i)}">${sc}</div>${floatEl("l",i)}</div>
-        <div class="meta col"><span><b>${Math.max(0,s.target-sc)}</b> left</span><span>♠Q <b>${qs}×</b> · 10♦ <b>${ds}×</b></span><span>W <b>${L.wins[i]}</b> · L <b>${L.losses[i]}</b></span></div>
-      </div>
-      <div class="meter heat" aria-hidden="true"><span style="clip-path:inset(0 ${100-pct}% 0 0)"></span></div>
+    const danger=!s.partners&&sc>=s.target-20&&!L.over;
+    const state=leads(i)?(L.over?"Winner":"Leading"):lost(i)?"Owes the tea":danger?"Danger zone":s.partners?"":Math.max(0,s.target-sc)+" left";
+    return `<article class="team seat pos-${seats[i]} ${leads(i)?"lead":""} ${danger||lost(i)?"danger":""}" style="--c:${lcol(i)}">
+      <h3 class="tm-name">${esc(pname(i))}${YOU(L.players[i])}</h3>
+      <div class="tm-score"><b class="${bump("l",i)}">${sc}</b>${floatEl("l",i)}<span class="tm-state">${state}</span></div>
+      <div class="meter" aria-hidden="true"><span style="width:${pct}%"></span></div>
+      <p class="tm-meta"><span>♠Q <b>${qs}×</b></span><span>10♦ <b>${ds}×</b></span><span>Won <b>${L.wins[i]}</b> Lost <b>${L.losses[i]}</b></span></p>
     </article>`;
   };
-  const rot={s:90,e:0,n:-90,w:180}[seats[dealer]];
-  const ccw=s.dir!=="cw";
-  const center=`<div class="center">
-      ${L.over?`<b>Game over</b>`:`<div class="pointer" style="transform:rotate(${rot}deg)" aria-hidden="true"><svg viewBox="0 0 100 20" width="80" height="16"><line x1="50" y1="10" x2="88" y2="10" stroke="currentColor" stroke-width="4" stroke-linecap="round"/><path d="M84 3 L97 10 L84 17 Z" fill="currentColor"/><circle cx="50" cy="10" r="6" fill="currentColor"/></svg></div>
-      <b>${esc(pname(dealer))} deals</b>`}
-      <small>Round ${L.rounds.length+(L.over?0:1)} · play goes ${ccw?"counter-clockwise ↺":"clockwise ↻"}</small>
-      ${s.partners?`<div class="ptot"><span class="pa">${esc(pairName(0))} <b>${tot[0]+tot[2]}</b></span><span class="pb">${esc(pairName(1))} <b>${tot[1]+tot[3]}</b></span></div>`:""}
-    </div>`;
-  let hist=`<p class="hint">No rounds yet.</p>`;
-  if(L.rounds.length&&P.hview==="chart") hist=`<div id="chart"></div>`;
-  else if(L.rounds.length&&mode()==="remote") hist=lCards();
-  else if(L.rounds.length){
-    const run=[0,0,0,0];
-    const rows=L.rounds.map((r,k)=>{
-      r.p.forEach((v,i)=>run[i]+=v);
-      const cells=r.p.map((v,i)=>`<td>${v?"+"+v:"0"}${r.q===i?`<span class="mk">♠Q${r.qd?"×2":""}</span>`:""}${r.d===i?`<span class="mk r">10♦${r.dd?"×2":""}</span>`:""}<small>${run[i]}</small></td>`).join("");
-      return `<tr data-action="edit-round" data-v="${k}"><td>${k+1}</td>${cells}${editCell(k)}</tr>`;
-    }).reverse().join("");
-    hist=`<table><thead><tr><th>#</th>${[0,1,2,3].map(i=>`<th style="color:${lcol(i)}">${esc(pname(i))}</th>`).join("")}<th></th></tr></thead><tbody>${rows}</tbody></table>`;
-  }
-  if(mode()==="remote") return phoneView(miniL(),lEntry(),"Rounds · game ends at "+s.target,hist,L.rounds.length+1,!!L.over);
-  return `<section class="board" aria-label="Likha scores">
-    <div class="table"><div class="felt" aria-hidden="true"></div>${center}${[0,1,2,3].map(card).join("")}</div>
-    <div class="history">${histHead("Rounds · game ends at "+s.target+", lowest score wins")}<div class="hist-body">${hist}</div></div>
-  </section>
-  <aside class="entry" aria-label="Enter a round">${lEntry()}</aside>`;
+  const rot={s:90,e:0,n:-90,w:180}[seats[dealer]], ccw=s.dir!=="cw";
+  const center=`<div class="center">${L.over?`<b>Game over</b>`:`<svg class="pointer" style="transform:rotate(${rot}deg)" viewBox="0 0 100 20" aria-hidden="true"><path d="M8 10h78M78 3l11 7-11 7" fill="none" stroke="currentColor" stroke-width="4" stroke-linecap="round" stroke-linejoin="round"/></svg><b>${esc(pname(dealer))} deals</b>`}
+      <small>${ccw?"Counter-clockwise ↺":"Clockwise ↻"}</small>
+      ${s.partners?`<div class="ptot">${[0,1].map(k=>`<span class="t${k}">${esc(pairName(k))} <b>${pair[k]}</b></span>`).join("")}</div>`:""}</div>`;
+  const run=[0,0,0,0];
+  const rows=L.rounds.map((r,k)=>{
+    r.p.forEach((v,i)=>run[i]+=v);
+    return `<tr data-action="edit-round" data-v="${k}"><td>${k+1}</td>${r.p.map((v,i)=>`<td>${v?"+"+v:"0"}${took(r,i)}<small>${run[i]}</small></td>`).join("")}${editCell(k)}</tr>`;
+  }).reverse().join("");
+  return boardView("Likha scores",`<div class="table"><div class="felt" aria-hidden="true"></div>${center}${[0,1,2,3].map(card).join("")}</div>`,lEntry(),
+    `<table><thead><tr><th>#</th>${[0,1,2,3].map(i=>`<th style="color:${lcol(i)}">${esc(pname(i))}</th>`).join("")}<th></th></tr></thead><tbody>${rows}</tbody></table>`,n);
 }
-function miniL(){
-  const tot=lTotals(), mn=Math.min(...tot), seats=seatMap(), dealer=S.l.rounds.length%4, started=S.l.rounds.length>0;
-  return `<div class="mini four">${[0,1,2,3].map(i=>`<div class="${started&&tot[i]===mn?"lead":""}" style="--c:${lcol(i)}"><span>${esc(pname(i))}<i>${SEAT_LABEL[seats[i]]}${dealer===i&&!S.l.over?" · deals":""}</i></span><b>${tot[i]}</b></div>`).join("")}</div>`;
-}
-/* The Likha round form, for the entry pad and for fixing a round (ed). */
+/* The Likha round form: one row a player, with everything that player took. */
 function lFields(e,ed){
-  const at=ed?' data-ed="1"':"", left=13-sum(e.h);
-  const pb=(act,i,on)=>`<button class="chip wide ${on?"on":""}" data-action="${act}"${at} data-v="${i}" aria-pressed="${on}">${esc(pname(i))}</button>`;
-  const hearts=[0,1,2,3].map(i=>`<div class="hrow"><span>${esc(pname(i))}</span>
-      <button data-action="l-h"${at} data-v="${i}" data-d="-1" aria-label="One less heart for ${esc(pname(i))}">−</button>
-      <b>${e.h[i]}</b>
-      <button data-action="l-h"${at} data-v="${i}" data-d="1" aria-label="One more heart for ${esc(pname(i))}">+</button>
-      <button class="rest" data-action="l-rest"${at} data-v="${i}" aria-label="Give the remaining hearts to ${esc(pname(i))}">Rest</button></div>`).join("");
-  const ok=lValid(e);
-  let prev;
-  if(ok){
-    const p=lPts(e);
-    prev=`<div class="preview bad"><b>This round</b><span>${p.map((v,i)=>esc(pname(i))+" +"+v).join(" · ")}</span></div>`;
-  } else {
-    const need=[];
-    if(e.q==null) need.push("who ate the Queen");
-    if(e.d==null) need.push("who took the 10♦");
-    if(left!==0) need.push(left>0?left+" more heart"+(left===1?"":"s"):"remove "+(-left)+" heart"+(left===-1?"":"s"));
-    prev=`<div class="preview wait">Still need: ${need.join(", ")}.</div>`;
-  }
-  return {ok,html:`
-    <div class="step"><div class="step-label"><span><span class="n">1</span>Who ate the Queen of <span class="suit">♠</span>?</span></div><div class="four">${[0,1,2,3].map(i=>pb("l-q",i,e.q===i)).join("")}</div>
-      <button class="toggle ${e.qd?"on":""}" data-action="l-qd"${at} aria-pressed="${e.qd}">Doubled · 26 points</button></div>
-    <div class="step"><div class="step-label"><span><span class="n">2</span>Who took the 10 of <span class="suit red">♦</span>?</span></div><div class="four">${[0,1,2,3].map(i=>pb("l-d",i,e.d===i)).join("")}</div>
-      <button class="toggle ${e.dd?"on":""}" data-action="l-dd"${at} aria-pressed="${e.dd}">Doubled · 20 points</button></div>
-    <div class="step"><div class="step-label"><span><span class="n">3</span>Hearts <span class="suit red">♥</span> taken</span><span class="left ${left===0?"ok":""}">${left===0?"All 13 placed":left>0?left+" left":(-left)+" too many"}</span></div>${hearts}</div>
-    ${prev}`};
+  const at=ed?' data-ed="1"':"", left=13-sum(e.h), ok=lValid(e), pts=lPts(e), dealer=S.l.rounds.length%4;
+  const row=i=>{ const nm=esc(pname(i));
+    const card=(act,on,label,name,red)=>`<button class="tk ${red?"red":""} ${on?"on":""}" data-action="${act}"${at} data-v="${i}" aria-pressed="${on}" aria-label="${nm} took the ${name}">${label}</button>`;
+    return `<div class="lp" style="--c:${lcol(i)}"><div class="lp-top"><b>${nm}</b>${!ed&&i===dealer?"<small>deals</small>":""}<span>${pts[i]?"+"+pts[i]:"0"}</span></div>
+      <div class="lp-btns">${card("l-q",e.q===i,"♠Q","Queen of spades")}${card("l-d",e.d===i,"10♦","10 of diamonds",1)}
+        <div class="stepper"><button data-action="l-h"${at} data-v="${i}" data-d="-1" aria-label="One less heart for ${nm}" ${e.h[i]?"":"disabled"}>−</button><b>${e.h[i]}<i>♥&#xFE0E;</i></b><button data-action="l-h"${at} data-v="${i}" data-d="1" aria-label="One more heart for ${nm}" ${left>0?"":"disabled"}>+</button></div>
+        <button class="rest" data-action="l-rest"${at} data-v="${i}" aria-label="Give the remaining hearts to ${nm}" ${left>0?"":"disabled"}>Rest</button></div></div>`; };
+  const dbl=(act,on,label)=>`<button class="toggle ${on?"on":""}" data-action="${act}"${at} aria-pressed="${on}">${label}</button>`;
+  const need=[];
+  if(e.q==null) need.push("♠Q"); if(e.d==null) need.push("10♦");
+  if(left) need.push(left>0?left+" heart"+(left===1?"":"s"):(-left)+" hearts too many");
+  const idle=e.q==null&&e.d==null&&left===13;
+  return {ok,idle,msg:ok?`<p class="msg good" role="status"><b>All ${sum(pts)} points placed</b></p>`:`<p class="msg" role="status">Still to place: ${need.join(", ")}</p>`,html:`
+    <div class="step"><div class="step-label"><span>Who took what?</span><small>${left===0?"All hearts placed":left+" hearts left"}</small></div><div class="lps">${[0,1,2,3].map(row).join("")}</div></div>
+    <div class="two">${dbl("l-qd",e.qd,"♠Q doubled, 26")}${dbl("l-dd",e.dd,"10♦ doubled, 20")}</div>`};
 }
 function lEntry(){
-  const L=S.l;
-  if(L.over) return overPanel(winText().title+".");
-  const n=L.rounds.length, f=lFields(L.e);
-  return `<h2>Round ${n+1} <small>${esc(pname(n%4))} deals</small></h2>${f.html}
-    <button class="go" data-action="l-commit" ${f.ok?"":"disabled"}>Lock it in</button>`;
+  const L=S.l; if(L.over) return overPanel();
+  const f=lFields(L.e), l=L.rounds.at(-1);
+  return `<h2 class="pad-title">Round ${L.rounds.length+1}</h2>${f.html}${dock(f.idle&&l?lastRound(l.p.map(v=>v?"+"+v:"0").join(" / ")):f.msg,"l-commit",f.ok,"Save round")}`;
 }
-function overPanel(msg){
-  return `<div class="over-panel"><h2>Game over</h2><p>${esc(msg)}</p>
+function overPanel(){
+  const w=winText();
+  return `<div class="over-panel"><p class="hint">Game over</p><h2>${esc(w.title)}</h2><p>${esc(w.sub)}</p>
     <button class="go" data-action="rematch">Rematch</button>
-    <div class="two"><button class="ghost" data-action="new">New teams</button><button class="ghost" data-action="recap">Night recap</button></div>
-    <p class="hint">Typo in a round? Fix it from History, or hit Undo and the game comes back.</p></div>`;
+    <div class="two"><button class="ghost" data-action="new">New game</button><button class="ghost" data-action="recap">Night recap</button></div>
+    <p class="hint">Typo in a round? Fix it from the round list and the result updates.</p></div>`;
 }
 
+/* ---------- Hall of Shame ---------- */
 function hallView(){
-  const arch=seasonGames(), stats=getStats(arch);
+  const arch=seasonGames(), stats=getStats(arch), any=archiveList().length;
+  const head=pageHead("Hall of Shame",{ar:"لوحة الفضايح"});
+  if(!any) return `<section class="page" aria-label="Hall of Shame">${head}<div class="blank"><p>No finished games yet. Everyone who plays one shows up here.</p><button class="go" data-action="nav-play">Start a game</button></div></section>`;
   const run=Object.fromEntries(getStats(archiveList()).map(p=>[p.key,streaks(p.recent).now]));
-  const nT=arch.filter(a=>a.g==="t").length, nL=arch.filter(a=>a.g==="l").length;
-  const awards=AWARDS.map(a=>{
-    const w=awardWinner(stats,a.k);
-    const inner=`<p class="aw-ar">${a.ar}</p><h3>${a.en}</h3>
-      <b class="aw-name">${w?esc(w.p.name):"Nobody yet"}</b><span class="aw-stat">${w?esc(a.unit(w.v)):"Finish a game to claim it"}</span>`;
-    return w?`<button class="award" data-action="profile" data-key="${esc(w.p.key)}">${inner}</button>`:`<article class="award empty">${inner}</article>`;
-  }).join("");
-  const tp=stats.filter(p=>p.t.g).sort((a,b)=>b.t.w-a.t.w||b.t.g-a.t.g);
-  const lp=stats.filter(p=>p.l.g).sort((a,b)=>b.l.w-a.l.w||a.l.lo-b.l.lo);
-  const people=stats.slice().sort((a,b)=>(b.t.w+b.l.w)-(a.t.w+a.l.w)||(b.t.g+b.l.g)-(a.t.g+a.l.g));
-  const board=people.length?`<div class="lb">${people.map((p,i)=>`<button class="lb-row" data-action="profile" data-key="${esc(p.key)}">
-      <span class="lb-rank">${i+1}</span>
-      <span class="lb-name">${esc(p.name)}${p.pid&&p.pid===P.me?' <span class="you">you</span>':""}${run[p.key]>=2?` <span class="streak">${run[p.key]} in a row</span>`:""}</span>
-      <span class="lb-meta">${p.t.g?`Tarneeb ${p.t.w}-${p.t.g-p.t.w}`:""}${p.t.g&&p.l.g?" · ":""}${p.l.g?`Likha ${p.l.w}-${p.l.g-p.l.w}`:""}</span>
-      <span class="lb-chev" aria-hidden="true">›</span></button>`).join("")}</div>`:`<p class="hint">No finished games yet. Play one and everyone who sat down shows up here.</p>`;
-  const tTable=tp.length?`<table><thead><tr><th>Player</th><th>Games</th><th>Won</th><th>Win %</th><th>Bids</th><th>Made</th><th>Set</th><th>Kaboots</th></tr></thead><tbody>${tp.map(p=>`<tr><td><button class="linkish" data-action="profile" data-key="${esc(p.key)}">${esc(p.name)}</button></td><td>${p.t.g}</td><td>${p.t.w}</td><td>${pct(p.t.w,p.t.g)}</td><td>${p.t.bids}</td><td>${p.t.made}</td><td class="${p.t.set?"negv":""}">${p.t.set}</td><td>${p.t.kab}</td></tr>`).join("")}</tbody></table>`:`<p class="hint">No finished Tarneeb games yet.</p>`;
-  const lTable=lp.length?`<table><thead><tr><th>Player</th><th>Games</th><th>Won</th><th>Owes tea</th><th>♠Q</th><th>♠Q×2</th><th>10♦</th><th>Pts/round</th></tr></thead><tbody>${lp.map(p=>`<tr><td><button class="linkish" data-action="profile" data-key="${esc(p.key)}">${esc(p.name)}</button></td><td>${p.l.g}</td><td>${p.l.w}</td><td class="${p.l.lo?"negv":""}">${p.l.lo}</td><td>${p.l.q}</td><td>${p.l.qd}</td><td>${p.l.d}</td><td>${p.l.rounds?(p.l.pts/p.l.rounds).toFixed(1):"0"}</td></tr>`).join("")}</tbody></table>`:`<p class="hint">No finished Likha games yet.</p>`;
-  return `<section class="hall" aria-label="Hall of shame">
-    <div class="hall-head"><h2>Hall of Shame <span lang="ar">لوحة الفضايح</span></h2>
-      <button class="ghost" data-action="back">${ui.prev&&ui.prev.screen==="game"?"Back to the game":"Back"}</button></div>
-    ${seasonBar()}
-    <p class="hint">${nT} Tarneeb and ${nL} Likha game${nL===1?"":"s"} ${season()==="all"?"on record":"in "+monthName(season())}. Tap anyone to see their stats and partners.</p>
-    <div class="awards">${awards}</div>
-    <h3 class="sec">Leaderboard</h3>
-    ${board}
-    ${people.length?`<details class="full-tables"><summary>Full stats tables</summary><div class="hall-tables"><section><h3>Tarneeb</h3>${tTable}</section><section><h3>Likha</h3>${lTable}</section></div></details>`:""}
-    <div class="row end"><button class="ghost" data-action="recap" ${archiveList().length?"":"disabled"}>Night recap</button><button class="ghost" data-action="players">Manage players</button><button class="ghost danger" data-action="wipe-stats" ${archiveList().length?"":"disabled"}>Wipe all stats</button></div>
+  const nT=arch.filter(a=>a.g==="t").length, nL=arch.length-nT;
+  const people=stats.slice().sort((a,b)=>(b.t.w+b.l.w)-(a.t.w+a.l.w)||(a.t.g+a.l.g)-(b.t.g+b.l.g)||a.name.localeCompare(b.name));
+  const rec=(l,x)=>x.g?`${l} ${x.w}-${x.g-x.w}`:"";
+  const board=people.map((p,i)=>`<button class="line lb-row" data-action="profile" data-key="${esc(p.key)}"><span class="lb-rank">${i+1}</span>
+      <span class="line-main"><b>${esc(p.name)}${YOU(p.pid)}</b><small>${[rec("Tarneeb",p.t),rec("Likha",p.l)].filter(Boolean).join(" · ")}${run[p.key]>=2?` · <i class="pos">${run[p.key]} in a row</i>`:""}</small></span>
+      <span class="lb-wins"><b>${p.t.w+p.l.w}</b><small>of ${p.t.g+p.l.g}</small></span></button>`).join("");
+  const awards=AWARDS.map(a=>[a,awardWinner(stats,a.k)]).filter(x=>x[1]).map(([a,w])=>`<button class="line" data-action="profile" data-key="${esc(w.p.key)}"><span class="line-main"><b>${a.en}</b><small>${a.ar}</small></span><span class="aw-who"><b>${esc(w.p.name)}</b><small>${esc(a.unit(w.v))}</small></span></button>`).join("");
+  const who=p=>`<td><button class="linkish" data-action="profile" data-key="${esc(p.key)}">${esc(p.name)}</button></td>`;
+  const tp=stats.filter(p=>p.t.g).sort((a,b)=>b.t.w-a.t.w||b.t.g-a.t.g), lp=stats.filter(p=>p.l.g).sort((a,b)=>b.l.w-a.l.w||a.l.lo-b.l.lo);
+  const tTable=tp.length?`<h4>Tarneeb</h4><div class="scroll"><table><thead><tr><th>Player</th><th>Games</th><th>Won</th><th>Win %</th><th>Bids</th><th>Made</th><th>Set</th><th>Kaboots</th></tr></thead><tbody>${tp.map(p=>`<tr>${who(p)}<td>${p.t.g}</td><td>${p.t.w}</td><td>${pct(p.t.w,p.t.g)}</td><td>${p.t.bids}</td><td>${p.t.made}</td><td>${p.t.set}</td><td>${p.t.kab}</td></tr>`).join("")}</tbody></table></div>`:"";
+  const lTable=lp.length?`<h4>Likha</h4><div class="scroll"><table><thead><tr><th>Player</th><th>Games</th><th>Won</th><th>Owes tea</th><th>♠Q</th><th>♠Q×2</th><th>10♦</th><th>Pts/round</th></tr></thead><tbody>${lp.map(p=>`<tr>${who(p)}<td>${p.l.g}</td><td>${p.l.w}</td><td>${p.l.lo}</td><td>${p.l.q}</td><td>${p.l.qd}</td><td>${p.l.d}</td><td>${p.l.rounds?(p.l.pts/p.l.rounds).toFixed(1):"0"}</td></tr>`).join("")}</tbody></table></div>`:"";
+  return `<section class="page wide" aria-label="Hall of Shame">${head}${seasonBar()}
+    <div class="cols"><div><div class="sec-head"><h3>Leaderboard</h3><small>${nT} Tarneeb, ${nL} Likha</small></div><div class="group">${board}</div></div>
+    <div><div class="sec-head"><h3>Awards</h3></div><div class="group">${awards}</div>
+      <button class="ghost full" data-action="recap">Night recap</button></div></div>
+    <details><summary>Full stats tables</summary>${tTable}${lTable}</details>
   </section>`;
 }
 
@@ -557,76 +530,75 @@ function rulesLine(d){
   return ["Ends at "+s.target,s.dir==="cw"?"clockwise":"counter-clockwise",s.partners?"partners":"everyone for themselves"].join(" · ");
 }
 function lineup(d){
-  const n=k=>`<b>${esc(nameOf(getSlot(d,k)))}</b>`, k=slotKeys(d).map(n);
-  if(d.g==="tarneeb") return `${k[0]} & ${k[1]} <i>vs</i> ${k[2]} & ${k[3]}`;
-  return d.s.partners?`${k[0]} & ${k[2]} <i>vs</i> ${k[1]} & ${k[3]}`:k.join(", ");
+  const k=slotKeys(d).map(k=>esc(nameOf(getSlot(d,k))));
+  const teams=d.g==="tarneeb"?[[k[0],k[1]],[k[2],k[3]]]:d.s.partners?[[k[0],k[2]],[k[1],k[3]]]:null;
+  return teams?teams.map((t,i)=>`<span class="c${i}">${t.join(" & ")}</span>`).join(""):`<span>${k.join(", ")}</span>`;
+}
+/* The most recent night, as a way into its recap. */
+function lastNight(){
+  const n=recapNights()[0]; if(!n) return "";
+  const top=nightRecap(n[1],rosterName).table[0];
+  return `<button class="line solo" data-action="recap" data-k="${n[0]}"><span class="line-main"><b>${esc(nightName(n[0]))}</b><small>${n[1].length} game${n[1].length===1?"":"s"}, ${esc(top.name)} won ${top.w}</small></span><span class="line-end">Recap ${ICON.next}</span></button>`;
 }
 function startView(){
-  let cont="", quick="";
-  const other=TABLES.length>1;
+  if(ui.pick) return setupView();
+  let top="";
   if(inProgress()){
-    const g=S.game, n=gameNow().rounds.length;
-    const score=g==="tarneeb"?(()=>{const t=tTotals();return esc(tname(0))+" "+fmt(t[0])+" · "+esc(tname(1))+" "+fmt(t[1])})()
-      :(()=>{const t=lTotals();return [0,1,2,3].map(i=>esc(pname(i))+" "+t[i]).join(" · ")})();
-    cont=`<div class="cont"><p><b>${g==="tarneeb"?"Tarneeb":"Likha"} in progress, round ${n+1}</b>${score}</p><button class="go" data-action="continue">Continue</button></div>`;
+    const t=S.game==="tarneeb", tot=t?tTotals():lTotals(), names=t?[0,1].map(tname):[0,1,2,3].map(pname);
+    top=`<div class="resume"><p class="hint">${t?"Tarneeb":"Likha"}, round ${gameNow().rounds.length+1}</p>
+      <div class="rs-scores n${tot.length}">${tot.map((v,i)=>`<div style="--c:${t?PCOL[i]:lcol(i)}"><span>${esc(names[i])}</span><b>${fmt(v)}</b></div>`).join("")}</div>
+      <button class="go" data-action="continue">Continue</button></div>`;
   } else {
     const d=makeDraft(S.game);
-    if(draftReady(d)) quick=`<div class="cont quick-deal"><p><small>Same crew as last time?</small><span class="lineup">${lineup(d)}</span><small>${d.g==="tarneeb"?"Tarneeb":"Likha"} · ${esc(rulesLine(d))}</small></p><button class="go" data-action="quick-deal">Deal</button></div>`;
+    if(draftReady(d)) top=`<div class="resume quick-deal"><p class="hint">Same crew as last time?</p><p class="lineup">${lineup(d)}</p>
+      <button class="go" data-action="quick-deal">Deal ${d.g==="tarneeb"?"Tarneeb":"Likha"}</button><p class="hint small">${esc(rulesLine(d))}</p></div>`;
   }
-  if(!ui.pick){
-    return `<section class="start ${mode()==="tv"?"with-join":""}" aria-label="Start a game"><div class="start-main">
-      <div class="start-hero"><h2>Wara2 <span lang="ar">ورق</span></h2></div>
-      ${cont}${quick}
-      ${quick||cont?`<h3 class="sec">${quick?"Or set up a new game":"New game"}</h3>`:""}
-      <div class="pick">
-        <button class="game-card" data-action="pick" data-g="tarneeb"><span class="gc-ar" lang="ar">طرنيب</span><span class="gc-name">Tarneeb</span><span class="gc-desc">Two teams of two. Bid 7 to 13, make it or get set.</span><span class="gc-suit" aria-hidden="true">♠&#xFE0E;</span></button>
-        <button class="game-card likha" data-action="pick" data-g="likha"><span class="gc-ar" lang="ar">ليخة</span><span class="gc-name">Likha</span><span class="gc-desc">Dodge the Queen of ♠ and the 10♦. Lowest score wins.</span><span class="gc-suit" aria-hidden="true">♥&#xFE0E;</span></button>
-      </div>
-      ${other?`<h3 class="sec">Tables</h3>${tableRows()}`:cont?`<p class="hint">Is another group playing too? <button class="linkish" data-action="table-new">Open a second table</button> so both games keep score.</p>`:""}
-      </div>${mode()==="tv"?joinCard():""}
-    </section>`;
-  }
+  const tile=(g,name,ar,suit,sub)=>`<button class="game-card ${g}" data-action="pick" data-g="${g}" aria-label="New ${name} game"><i aria-hidden="true">${suit}&#xFE0E;</i><span lang="ar">${ar}</span><b>${name}</b><small>${sub}</small><i aria-hidden="true">${suit}&#xFE0E;</i></button>`;
+  const tv=mode()==="tv";
+  return `<section class="page start ${tv?"with-join":""}" aria-label="Start a game"><div class="stack">
+      ${tv?"":`<div class="phone-title">${pageHead("Wara2",{ar:"ورق"})}</div>`}
+      ${top}
+      <div class="sec-head"><h3>New game</h3></div>
+      <div class="pick">${tile("tarneeb","Tarneeb","طرنيب","♠","First to "+S.t.s.target)}${tile("likha","Likha","ليخة","♥","Ends at "+S.l.s.target)}</div>
+      ${TABLES.length>1?`<div class="sec-head"><h3>Tables</h3></div>${tableRows()}`:""}
+      ${tv?"":lastNight()}
+      ${TABLES.length<2&&inProgress()?`<p class="hint">Another group playing too? <button class="linkish" data-action="table-new">Open a second table</button></p>`:""}
+    </div>${tv?joinCard():""}</section>`;
+}
+const nextEmpty=d=>slotKeys(d).find(k=>!getSlot(d,k));
+function setupView(){
   const d=draft, isT=d.g==="tarneeb";
   const warn=inProgress()?`<p class="warnline">Dealing ends the ${S.game==="tarneeb"?"Tarneeb":"Likha"} game in progress${TABLES.length>1?" at "+esc(tableName()):""}, and it won't count in the stats. <button class="linkish" data-action="table-new">Use a second table instead</button></p>`:"";
   let who, rules;
   if(isT){
-    who=`<div class="team-names">${[0,1].map(i=>`<fieldset class="t${i}"><legend>Team ${i+1}</legend>
-        <div class="tn-row"><input id="d-t${i}" data-dname="t-${i}" value="${esc(d.teams[i])}" maxlength="30" aria-label="Team ${i+1} name"><button class="icon" data-action="ddice" data-v="${i}" aria-label="Random name for team ${i+1}" title="Random team name">${DIE}</button></div>
-        ${seatBtn(d,`tp-${i}-0`,"Player 1")}${seatBtn(d,`tp-${i}-1`,"Player 2")}
-      </fieldset>`).join("")}</div>`;
-    rules=`<div class="rules">
-      ${seg("Play to","target",[31,41,51,61].map(v=>[v,v]),d.s.target,"dset")}
+    who=`<div class="sides">${[0,1].map(i=>`<fieldset class="side t${i}"><legend class="sr">Team ${i+1}</legend>
+        <div class="tn-row"><input id="d-t${i}" data-dname="t-${i}" value="${esc(d.teams[i])}" maxlength="30" aria-label="Team ${i+1} name"><button data-action="ddice" data-v="${i}" aria-label="Random name for team ${i+1}" title="Random team name">${ICON.die}</button></div>
+        ${seatBtn(d,`tp-${i}-0`)}${seatBtn(d,`tp-${i}-1`)}</fieldset>`).join("")}</div>`;
+    rules=`${seg("Play to","target",[31,41,51,61].map(v=>[v,v]),d.s.target,"dset")}
       ${seg("Bidders who make it score","mode",[["tricks","Tricks they took"],["bid","Only their bid"]],d.s.mode,"dset")}
       ${seg("Set team's opponents score their tricks","opp",[[true,"Yes"],[false,"No"]],d.s.opp,"dset")}
-      ${seg("Kaboot (bid 13, take 13)","kaboot",[["normal","Scores normally"],["wins","Wins the game"]],d.s.kaboot,"dset")}
-    </div>`;
+      ${seg("Kaboot (bid 13, take 13)","kaboot",[["normal","Scores normally"],["wins","Wins the game"]],d.s.kaboot,"dset")}`;
   } else {
     const m=d.s.dir==="cw"?["s","w","n","e"]:["s","e","n","w"];
-    who=`<div class="seat-names">${[0,1,2,3].map(i=>`<div class="sn sn-${m[i]}">${seatBtn(d,`l-${i}`,SEAT_LABEL[m[i]])}</div>`).join("")}<div class="sn-mid" aria-hidden="true">Table</div></div>`;
-    rules=`<div class="rules">
-      ${seg("Game ends at","target",[61,101,151,201].map(v=>[v,v]),d.s.target,"dset")}
+    who=`<div class="round-table">${[0,1,2,3].map(i=>`<div class="rt-${m[i]}">${seatBtn(d,`l-${i}`,SEAT_LABEL[m[i]])}</div>`).join("")}</div>`;
+    rules=`${seg("Game ends at","target",[61,101,151,201].map(v=>[v,v]),d.s.target,"dset")}
       ${seg("Direction of play","dir",[["ccw","Counter-clockwise ↺"],["cw","Clockwise ↻"]],d.s.dir,"dset")}
-      ${seg("Partners (across the table)","partners",[[false,"No"],[true,"Yes"]],d.s.partners,"dset")}
-    </div>`;
+      ${seg("Partners (across the table)","partners",[[false,"No"],[true,"Yes"]],d.s.partners,"dset")}`;
   }
-  const filled=slotKeys(d).filter(k=>getSlot(d,k)).length, ready=draftReady(d);
-  return `<section class="start" aria-label="Set up ${isT?"Tarneeb":"Likha"}">
-    <div class="setup">
-      <div class="setup-head"><h3>${isT?"Tarneeb":"Likha"} <span lang="ar">${isT?"طرنيب":"ليخة"}</span></h3><button class="ghost" data-action="unpick">Change game</button></div>
-      <div class="step-label"><span class="setup-q">${isT?"Who's playing?":"Who sits where?"}</span><span class="row tight">${isT||d.s.partners?`<button class="quick" data-action="fair" ${ready?"":"disabled"}>Fair teams</button>`:""}<button class="quick" data-action="shuffle" ${filled<2?"disabled":""}>Shuffle</button></span></div>
-      ${who}
-      ${ui.fair?`<p class="fair" role="status">${esc(ui.fair)}</p>`:`<p class="hint">Tap a spot to pick who's there.${ROSTER.length?"":" Add everyone once and they're saved for next time."}</p>`}
-      <div class="rules-line"><p><b>Rules</b> ${esc(rulesLine(d))}</p><button class="quick" data-action="toggle-rules" aria-expanded="${!!ui.rules}">${ui.rules?"Hide":"Change"}</button></div>
-      ${ui.rules?rules:""}
-      ${warn}
-      <button class="go" data-action="deal" ${ready?"":"disabled"}>${ready?"Yalla, deal":`Pick ${4-filled} more player${4-filled===1?"":"s"}`}</button>
-    </div>
+  const filled=slotKeys(d).filter(k=>getSlot(d,k)).length, ready=draftReady(d), fair=isT||d.s.partners;
+  return `<section class="page setup" aria-label="Set up ${isT?"Tarneeb":"Likha"}">
+    <div class="page-head">${iconBtn("unpick","back","Back to the games")}<h2>${isT?"Tarneeb":"Likha"} <span lang="ar">${isT?"طرنيب":"ليخة"}</span></h2></div>
+    ${who}
+    <div class="${fair?"two":""}">${fair?`<button class="ghost full" data-action="fair" ${ready?"":"disabled"}>Fair teams</button>`:""}<button class="ghost full" data-action="shuffle" ${filled<2?"disabled":""}>Shuffle</button></div>
+    ${ui.fair?`<p class="fair" role="status">${esc(ui.fair)}</p>`:""}
+    <div class="group rules-box"><button class="line" data-action="toggle-rules" aria-expanded="${!!ui.rules}"><span class="line-main"><b>Rules</b><small>${esc(rulesLine(d))}</small></span><span class="line-end">${ui.rules?"Done":"Change"}</span></button>${ui.rules?`<div class="rules">${rules}</div>`:""}</div>
+    ${warn}
+    <div class="dock">${ready?`<button class="go" data-action="deal">Deal</button>`:`<button class="go" data-action="pickseat" data-k="${nextEmpty(d)||slotKeys(d)[0]}">Pick ${4-filled} ${filled?"more ":""}player${4-filled===1?"":"s"}</button>`}</div>
   </section>`;
 }
 function seatBtn(d,k,label){
   const id=getSlot(d,k), name=id?nameOf(id):"";
-  return `<button class="seat-btn ${id?"filled":""}" data-action="pickseat" data-k="${k}" aria-label="${esc(label)}: ${id?esc(name):"empty, tap to choose"}">
-    <small>${esc(label)}</small><b>${id?esc(name)+(id===P.me?' <span class="you">you</span>':""):"Choose…"}</b></button>`;
+  return `<button class="seat-btn ${id?"filled":""}" data-action="pickseat" data-k="${k}" aria-label="${esc(SLOT_LABEL(k))}: ${id?esc(name):"empty, tap to choose"}">${label?`<small>${esc(label)}</small>`:""}<b>${id?esc(name)+YOU(id):"Choose"}</b></button>`;
 }
 
 const busyAt=pid=>(TABLES.find(t=>t.id!==TABLE&&t.active&&t.players.includes(pid))||{}).name||"";
@@ -652,7 +624,7 @@ function switchTable(id,fresh){
   TABLE=P.table=id; savePrefs();
   S=merge(loadLocal());
   if(fresh){ S.t.s=rules[0]; S.l.s=rules[1]; S.t.teams=[pick(TEAM_NAMES),pick(TEAM_NAMES)]; }
-  ui={screen:"start",pick:null}; draft=null; edit=null; stopLocalClock(); booted=false;
+  ui={screen:"start",pick:null}; draft=null; edit=null; atBoard=false; stopLocalClock(); booted=false;
   render(); connectEvents(); scrollTo(0,0);
 }
 async function newTable(){
@@ -671,39 +643,44 @@ function qrSVG(text){
 const joinCard=()=>`<aside class="join">${qrSVG(joinURL())}<h3>Scan to join</h3><p>Point your phone's camera here${TABLES.length>1?" for "+esc(tableName()):""}, sign in, and deal from your phone.</p><p class="join-url">${esc(location.host)}</p></aside>`;
 const joinHTML=()=>`<div class="join plain">${qrSVG(joinURL())}<h2>Scan to join</h2><p class="hint">Opens ${TABLES.length>1?esc(tableName()):"this game"} on another phone. They'll need the password the first time.</p><p class="join-url">${esc(location.host)}</p></div><div class="row end"><button class="go" data-action="close">Done</button></div>`;
 
-/* Bottom sheet listing everyone: people with the app open right now first. */
+/* Everyone as a grid of big buttons, people with the app open first. */
+function peopleGrid(btn){
+  const all=visiblePlayers(); all.sort((a,b)=>HERE.has(b.id)-HERE.has(a.id));
+  return all.length?`<div class="people">${all.map(btn).join("")}</div>`:"";
+}
+const onlineDot=id=>HERE.has(id)?'<span class="online" role="img" aria-label="Online now"></span>':"";
+/* Picks the four seats without closing in between: each choice moves on to the next empty seat. */
 function pickerHTML(k){
   const d=draft, cur=getSlot(d,k);
-  const where=id=>{const at=slotKeys(d).find(x=>x!==k&&getSlot(d,x)===id); return at?SLOT_LABEL(at):""};
-  const row=p=>{const w=where(p.id);
-    return `<button class="pick-row ${p.id===cur?"on":""}" data-action="choose" data-pid="${p.id}" data-k="${k}">
-      <span class="pr-name">${esc(p.name)}${p.id===P.me?' <span class="you">you</span>':""}</span>
-      <span class="pr-meta">${p.id===cur?"Here now":w?"Swap from "+esc(w):busyAt(p.id)?"at "+esc(busyAt(p.id)):HERE.has(p.id)?'<span class="online">● online</span>':""}</span></button>`};
-  const all=visiblePlayers(), here=all.filter(p=>HERE.has(p.id)), rest=all.filter(p=>!HERE.has(p.id));
-  return `<h2>${esc(SLOT_LABEL(k))}</h2>
-    ${all.length?"":`<p class="hint">No players yet. Add your crew once and they're saved for every game.</p>`}
-    ${here.length?`<h3>Online now</h3><div class="pick-list">${here.map(row).join("")}</div>`:""}
-    ${rest.length?`${here.length?"<h3>Everyone else</h3>":""}<div class="pick-list">${rest.map(row).join("")}</div>`:""}
-    <form id="add-player" class="add-row" data-k="${k}"><input id="new-player" maxlength="24" placeholder="New player's name" autocomplete="off" aria-label="New player's name"><button class="go" type="submit">Add</button></form>
-    <div class="row end">${cur?`<button class="ghost" data-action="clearseat" data-k="${k}">Leave empty</button>`:""}<button class="ghost" data-action="close">Cancel</button></div>`;
+  const where=id=>slotKeys(d).find(x=>x!==k&&getSlot(d,x)===id);
+  const strip=slotKeys(d).map(x=>{const id=getSlot(d,x); return `<button class="${x===k?"on":""} ${d.g==="tarneeb"?"t"+x[3]:""}" data-action="pickseat" data-k="${x}" aria-label="${esc(SLOT_LABEL(x))}: ${id?esc(nameOf(id)):"empty"}" aria-pressed="${x===k}">${id?esc(nameOf(id)):"Open"}</button>`}).join("");
+  return `<div class="sheet-head"><h2>${esc(SLOT_LABEL(k))}</h2><button class="ghost sm" data-action="close">Done</button></div>
+    <div class="slots" role="group" aria-label="Seats">${strip}</div>
+    ${peopleGrid(p=>{const at=where(p.id), busy=busyAt(p.id);
+      return `<button class="person ${p.id===cur?"on":""} ${at?"taken":""}" data-action="choose" data-pid="${p.id}" data-k="${k}" aria-pressed="${p.id===cur}"><b>${esc(p.name)}</b><small>${onlineDot(p.id)}${p.id===cur?"In this seat":at?"Swap seats":busy?"At "+esc(busy):p.id===P.me?"You":HERE.has(p.id)?"Online":""}</small></button>`})
+      ||`<p class="hint">No players yet. Add your crew once and they're saved for every game.</p>`}
+    <form id="add-player" class="add-row" data-k="${k}"><input id="new-player" maxlength="24" placeholder="Someone new" autocomplete="off" aria-label="New player's name"><button class="ghost" type="submit">Add</button></form>
+    ${cur?`<button class="linkish center-self" data-action="clearseat" data-k="${k}">Leave this seat empty</button>`:""}`;
 }
 
 /* ---------- Players page ---------- */
 function playersView(){
   const shown=visiblePlayers(), hidden=ROSTER.filter(p=>p.hidden).sort((a,b)=>a.name.localeCompare(b.name));
-  const row=p=>`<div class="pl-row ${p.hidden?"is-hidden":""}">
-      <input value="${esc(p.name)}" data-pid="${p.id}" class="pl-name" maxlength="24" aria-label="Name for ${esc(p.name)}">
-      ${HERE.has(p.id)?'<span class="online" title="Has the app open">●</span>':""}
-      <button class="ghost sm" data-action="profile" data-key="${p.id}">Stats</button>
-      <button class="ghost sm" data-action="${p.hidden?"unhide":"hide"}" data-pid="${p.id}">${p.hidden?"Bring back":"Hide"}</button>
-    </div>`;
-  return `<section class="hall players-page" aria-label="Players">
-    <div class="hall-head"><h2>Players</h2><button class="ghost" data-action="back">Back</button></div>
-    <p class="hint">Everyone who plays. Rename someone by editing their name. Hiding takes them out of the pickers but keeps their stats.</p>
+  const row=p=>`<button class="line" data-action="player-sheet" data-pid="${p.id}"><span class="line-main"><b>${esc(p.name)}${YOU(p.id)}</b></span>${onlineDot(p.id)}<span class="line-end">${ICON.next}</span></button>`;
+  return `<section class="page" aria-label="Players">${pageHead("Players")}
     <form id="add-player" class="add-row"><input id="new-player" maxlength="24" placeholder="Add a player" autocomplete="off" aria-label="New player's name"><button class="go" type="submit">Add</button></form>
-    <div class="pl-list">${shown.map(row).join("")||'<p class="hint">No players yet.</p>'}</div>
-    ${hidden.length?`<details class="hidden-players"><summary>Hidden (${hidden.length})</summary><div class="pl-list">${hidden.map(row).join("")}</div></details>`:""}
+    ${shown.length?`<div class="group">${shown.map(row).join("")}</div>`:'<p class="hint">No players yet. Add everyone once and they\'re saved for every game.</p>'}
+    ${hidden.length?`<details><summary>Hidden (${hidden.length})</summary><div class="group">${hidden.map(row).join("")}</div></details>`:""}
   </section>`;
+}
+function playerSheet(id){
+  const p=playerById(id); if(!p) return "";
+  return `<div class="sheet-head"><h2>${esc(p.name)}</h2><button class="ghost sm" data-action="close">Done</button></div>
+    <button class="go" data-action="profile" data-key="${p.id}">See stats</button>
+    <form id="rename-player" class="add-row" data-pid="${p.id}"><input id="rename" value="${esc(p.name)}" maxlength="24" autocomplete="off" aria-label="Name"><button class="ghost" type="submit">Rename</button></form>
+    ${p.id===P.me?"":`<button class="ghost full" data-action="setme" data-pid="${p.id}">This is me</button>`}
+    <button class="ghost full" data-action="${p.hidden?"unhide":"hide"}" data-pid="${p.id}">${p.hidden?"Bring back to the pickers":"Hide from the pickers"}</button>
+    <p class="hint">Renaming and hiding both keep ${esc(p.name)}'s stats.</p>`;
 }
 
 /* ---------- Player profile ---------- */
@@ -711,50 +688,46 @@ const pct=(a,b)=>b?Math.round(a/b*100)+"%":"-";
 function profileView(){
   const stats=getStats(seasonGames()), st=stats.find(x=>x.key===ui.key);
   const ever=getStats(archiveList()).find(x=>x.key===ui.key), run=ever?streaks(ever.recent):null;
-  const pl=playerById(ui.key), name=pl?pl.name:st?st.name:"Player";
-  const back=`<button class="ghost" data-action="back">Back</button>`;
-  const mine=ui.key===P.me;
-  const head=`<div class="hall-head"><h2>${esc(name)}${mine?' <span class="you big">you</span>':""}</h2>${back}</div>
-    ${isPid(ui.key)&&!mine?`<button class="quick" data-action="setme" data-pid="${ui.key}">This is me</button>`:""}
-    ${ever?seasonBar():""}`;
-  if(!st) return `<section class="hall profile" aria-label="${esc(name)}">${head}<p class="hint">${ever?"No finished games in "+monthName(season())+".":"No finished games yet. Stats show up here after "+esc(name)+"'s first game."}</p></section>`;
-  const t=st.t, l=st.l;
-  const partners=Object.values(t.partners).map(m=>({...m,name:(stats.find(x=>x.key===m.key)||{}).name||"?"})).sort((a,b)=>b.g-a.g||b.w-a.w);
-  const best=partners.filter(m=>m.g>=2).sort((a,b)=>b.w/b.g-a.w/a.g||b.g-a.g)[0];
-  /* Record against each person, most played first. */
-  const versus=vs=>{ const rows=Object.values(vs).map(m=>({...m,name:nameIn(m.key)})).sort((a,b)=>b.g-a.g||b.w-a.w);
-    return rows.length?`<h4>Against</h4>${recRows(rows)}`:""; };
-  const nameIn=k=>(stats.find(x=>x.key===k)||{}).name||"?";
-  const recRows=rows=>`<div class="pt-list">${rows.map(m=>`<div class="pt-row"><span>${esc(m.name)}</span><span>${m.w}-${m.g-m.w}</span><span class="pt-bar"><i style="width:${m.g?m.w/m.g*100:0}%"></i></span><span>${pct(m.w,m.g)}</span></div>`).join("")}</div>`;
-  const tiles=(arr)=>`<div class="tiles">${arr.map(([v,k])=>`<div class="tile"><b>${v}</b><span>${k}</span></div>`).join("")}</div>`;
-  const recent=st.recent.slice().sort((a,b)=>b.at-a.at).slice(0,10);
+  const pl=playerById(ui.key), name=pl?pl.name:st?st.name:ever?ever.name:"Player";
+  const head=pageHead(esc(name)+YOU(ui.key),{back:true})+(ever?seasonBar():"");
+  if(!st) return `<section class="page" aria-label="${esc(name)}">${head}<p class="hint">${ever?"No finished games in "+monthName(season())+".":"No finished games yet. Stats show up here after "+esc(name)+"'s first game."}</p></section>`;
+  const t=st.t, l=st.l, nameIn=k=>(stats.find(x=>x.key===k)||{}).name||"?";
+  const list=m=>Object.values(m).map(x=>({...x,name:nameIn(x.key)})).sort((a,b)=>b.g-a.g||b.w-a.w);
+  const recRows=(title,rows)=>rows.length?`<h4>${title}</h4><div class="pt-list">${rows.map(m=>`<div class="pt-row"><span>${esc(m.name)}</span><span class="pt-bar" aria-hidden="true"><i style="width:${m.w/m.g*100}%"></i></span><span>${m.w} of ${m.g}</span></div>`).join("")}</div>`:"";
+  const tiles=arr=>`<div class="tiles">${arr.map(([v,k])=>`<div><b>${v}</b><span>${k}</span></div>`).join("")}</div>`;
   const dateFmt=ts=>{try{return new Date(ts).toLocaleDateString(undefined,{month:"short",day:"numeric"})}catch(e){return ""}};
-  return `<section class="hall profile" aria-label="${esc(name)}">${head}
-    ${run&&run.best>1?`<p class="run">${run.now>1?`<b>${run.now} wins in a row</b> right now. `:""}Best run ever: <b>${run.best}</b>.</p>`:""}
-    ${t.g?`<section class="pcard"><h3>Tarneeb <span lang="ar">طرنيب</span></h3>
-      ${tiles([[t.g,"games"],[t.w,"won"],[pct(t.w,t.g),"win rate"],[pct(t.made,t.bids),"bids made"],[t.set,"times set"],[t.kab,"kaboots"]])}
-      ${partners.length?`<h4>Partners</h4>${best?`<p class="hint">Best with <b>${esc(best.name)}</b>: won ${best.w} of ${best.g}.</p>`:""}
-      ${recRows(partners)}`:""}
-      ${versus(t.vs)}
-    </section>`:""}
-    ${l.g?`<section class="pcard"><h3>Likha <span lang="ar">ليخة</span></h3>
-      ${tiles([[l.g,"games"],[l.w,"won"],[l.lo,"owed the tea"],[l.q,"Queens eaten"],[l.d,"10♦ taken"],[l.rounds?(l.pts/l.rounds).toFixed(1):"0","points a round"]])}
-      ${versus(l.vs)}
-    </section>`:""}
-    <section class="pcard"><h3>Recent games</h3>
-      <div class="recent">${recent.map(r=>`<div class="rc-row"><span class="rc-date">${dateFmt(r.at)}</span><span>${r.g==="t"?"Tarneeb":"Likha"}${r.g==="t"&&r.mate?` with ${esc((stats.find(x=>x.key===r.mate)||{}).name||"?")}`:""}</span><span class="rc-res ${r.won?"w":"l"}">${r.won?"Won":r.g==="l"&&!r.lost?"Played":"Lost"}${r.g==="t"&&r.score!=null?` ${fmt(r.score)} to ${fmt(r.other)}`:r.g==="l"&&r.score!=null?` · ${r.score} pts`:""}</span></div>`).join("")}</div>
-    </section>
-  </section>`;
+  const recent=st.recent.slice().sort((a,b)=>b.at-a.at).slice(0,10), g=t.g+l.g, w=t.w+l.w;
+  return `<section class="page wide" aria-label="${esc(name)}">${head}
+    <div class="headline"><p><b>${w}</b> won of ${g}</p>${run&&run.best>1?`<p>${run.now>1?`<span class="pos">${run.now} in a row now.</span> `:""}Best run ${run.best}</p>`:""}</div>
+    <div class="cols">
+    ${t.g?`<section class="pcard"><h3>Tarneeb</h3>${tiles([[pct(t.w,t.g),"games won"],[pct(t.made,t.bids),"bids made"],[t.set,"times set"],[t.g,"games"],[t.bids,"bids"],[t.kab,"kaboots"]])}${recRows("With",list(t.partners))}${recRows("Against",list(t.vs))}</section>`:""}
+    ${l.g?`<section class="pcard"><h3>Likha</h3>${tiles([[pct(l.w,l.g),"games won"],[l.rounds?(l.pts/l.rounds).toFixed(1):"0","points a round"],[l.lo,"owed the tea"],[l.g,"games"],[l.q,"Queens eaten"],[l.d,"10♦ taken"]])}${recRows("Against",list(l.vs))}</section>`:""}
+    <section class="pcard"><h3>Recent games</h3><div class="recent">${recent.map(r=>`<div class="rc-row"><span class="rc-res ${r.won?"pos":r.lost?"negv":""}">${r.won?"Won":r.g==="l"&&!r.lost?"Played":"Lost"}</span><span>${r.g==="t"?"Tarneeb":"Likha"}${r.g==="t"&&r.mate?` with ${esc(nameIn(r.mate))}`:""}<small>${dateFmt(r.at)}</small></span><b>${r.score==null?"":r.g==="t"?`${fmt(r.score)} to ${fmt(r.other)}`:r.score+" pts"}</b></div>`).join("")}</div></section>
+    </div></section>`;
 }
 
 /* ---------- Who are you? (once per device) ---------- */
 function whoamiHTML(){
-  const all=visiblePlayers();
   return `<h2>Who are you?</h2>
-    <p class="hint">Pick yourself so this phone can show your stats and mark you as online when seats are picked. You can change it in the menu.</p>
-    <div class="pick-list">${all.map(p=>`<button class="pick-row ${p.id===P.me?"on":""}" data-action="setme" data-pid="${p.id}"><span class="pr-name">${esc(p.name)}</span></button>`).join("")}</div>
-    <form id="add-player" class="add-row" data-me="1"><input id="new-player" maxlength="24" placeholder="I'm not on the list: my name" autocomplete="off" aria-label="Your name"><button class="go" type="submit">Add me</button></form>
-    <div class="row end"><button class="ghost" data-action="notme">Just watching</button></div>`;
+    <p class="hint">So this phone can show your stats and put you first when seats are picked.</p>
+    ${peopleGrid(p=>`<button class="person ${p.id===P.me?"on":""}" data-action="setme" data-pid="${p.id}"><b>${esc(p.name)}</b></button>`)}
+    <form id="add-player" class="add-row" data-me="1"><input id="new-player" maxlength="24" placeholder="I'm not on the list" autocomplete="off" aria-label="Your name"><button class="ghost" type="submit">Add me</button></form>
+    <button class="linkish center-self" data-action="notme">Just watching</button>`;
+}
+
+/* ---------- More ---------- */
+const syncText=()=>({live:"Synced with the other screens",connecting:"Connecting…",slow:"Reconnecting…",error:"Can't reach the server"}[syncStatus]||"");
+function moreView(){
+  const me=playerById(P.me);
+  const line=(a,l,sub="",end=ICON.next,x="")=>`<button class="line ${x}" data-action="${a}"><span class="line-main"><b>${l}</b>${sub?`<small>${sub}</small>`:""}</span><span class="line-end">${end}</span></button>`;
+  const sw=(a,l,on)=>`<button class="line" role="switch" aria-checked="${on}" data-action="${a}"><span class="line-main"><b>${l}</b></span><span class="switch"></span></button>`;
+  return `<section class="page" aria-label="More">${pageHead("More")}
+    <div class="group">${me?line("mystats","My stats",esc(me.name))+line("whoami","Switch player"):line("whoami","Who are you?","Pick yourself to see your stats")}</div>
+    <div class="group">${archiveList().length?line("recap","Night recap","A picture for the group chat"):""}${line("tables","Tables",TABLES.length>1?`${TABLES.length} open, you're at ${esc(tableName())}`:"Two groups can play at once")}${line("join","Invite with a QR code")}</div>
+    <div class="group">${sw("sound","Sound",P.sound)}${"vibrate" in navigator?sw("haptics","Vibration",P.haptics):""}${line("screen","Screens and TV",`<span id="sync-text">${syncText()}</span>`)}</div>
+    <div class="group">${line("logout","Sign out on this device","","")}${archiveList().length?line("wipe-stats","Wipe all stats","","","danger"):""}</div>
+    <p class="hint small">Wara2 version ${VERSION}</p>
+  </section>`;
 }
 
 /* ---------- Night recap: a picture for the group chat ---------- */
@@ -763,9 +736,9 @@ function recapNights(){ const m=new Map(); for(const a of archiveList()){const k
 const nightName=k=>keyDate(k).toLocaleDateString("en",{weekday:"long",month:"long",day:"numeric"});
 function recapView(){
   const nights=recapNights(), at=Math.max(0,nights.findIndex(n=>n[0]===ui.night));
-  const nav=(i,l)=>`<button class="quick" data-action="recap-night" data-k="${nights[i]?nights[i][0]:""}" ${nights[i]?"":"disabled"}>${l}</button>`;
-  return `<section class="hall recap" aria-label="Night recap">
-    <div class="hall-head"><h2>Night recap</h2><button class="ghost" data-action="back">Back</button></div>
+  const nav=(i,l)=>`<button class="ghost sm" data-action="recap-night" data-k="${nights[i]?nights[i][0]:""}" ${nights[i]?"":"disabled"}>${l}</button>`;
+  return `<section class="page recap" aria-label="Night recap">
+    ${pageHead("Night recap",{back:true})}
     ${nights.length?`<div class="recap-nav">${nav(at+1,"Earlier")}<b>${esc(nightName(nights[at][0]))}</b>${nav(at-1,"Later")}</div>
     <img id="recap-img" alt="" width="1080" height="1350">
     <button class="go" data-action="recap-share">${canShareFiles()?"Share it":"Save the picture"}</button><p class="hint" id="recap-note" role="status"></p>`
@@ -845,66 +818,116 @@ function drawChart(){
     target=S.l.s.target; n=S.l.rounds.length;
   }
   const all=series.flatMap(s=>s.pts), ymin=Math.min(0,...all), ymax=Math.max(target,...all);
-  const pad={l:40,r:150,t:14,b:24};
+  const slim=w<460, z=parseFloat(getComputedStyle(document.documentElement).fontSize)/16, pad={l:34*z,r:(slim?44:150)*z,t:22*z,b:24*z};
   const X=i=>pad.l+(n?i/n:0)*(w-pad.l-pad.r), Y=v=>pad.t+(1-(v-ymin)/((ymax-ymin)||1))*(h-pad.t-pad.b);
   const raw=(ymax-ymin)/4, mag=Math.pow(10,Math.floor(Math.log10(raw||1))), step=[1,2,5,10].map(m=>m*mag).find(s=>s>=raw)||mag*10;
   let g="";
   for(let v=Math.ceil(ymin/step)*step; v<=ymax; v+=step){
-    g+=`<line x1="${pad.l}" x2="${w-pad.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="rgba(246,234,209,${v===0?.3:.08})"/><text x="${pad.l-8}" y="${Y(v)+4}" text-anchor="end" font-size="12" fill="var(--muted)">${fmt(v)}</text>`;
+    g+=`<line x1="${pad.l}" x2="${w-pad.r}" y1="${Y(v)}" y2="${Y(v)}" stroke="rgba(246,234,209,${v===0?.3:.08})"/><text x="${pad.l-8}" y="${Y(v)+4}" text-anchor="end" font-size="${12*z}" fill="var(--muted)">${fmt(v)}</text>`;
   }
-  g+=`<line x1="${pad.l}" x2="${w-pad.r}" y1="${Y(target)}" y2="${Y(target)}" stroke="var(--red)" stroke-dasharray="6 5" stroke-width="2"/><text x="${w-pad.r+8}" y="${Y(target)+4}" font-size="12" font-weight="700" fill="var(--red)">${S.game==="tarneeb"?"wins at":"loses at"} ${target}</text>`;
+  g+=`<line x1="${pad.l}" x2="${w-pad.r}" y1="${Y(target)}" y2="${Y(target)}" stroke="var(--red)" stroke-dasharray="6 5" stroke-width="2"/><text x="${pad.l+4}" y="${Y(target)-7}" font-size="${12*z}" font-weight="700" fill="var(--red)">${S.game==="tarneeb"?"wins at":"loses at"} ${target}</text>`;
   const ticks=[...new Set([1,Math.ceil(n/2),n])].filter(x=>x>0);
-  ticks.forEach(t=>{g+=`<text x="${X(t)}" y="${h-6}" text-anchor="middle" font-size="12" fill="var(--muted)">R${t}</text>`});
+  ticks.forEach(t=>{g+=`<text x="${X(t)}" y="${h-6*z}" text-anchor="middle" font-size="${12*z}" fill="var(--muted)">R${t}</text>`});
   const labels=series.map(s=>({s,y:Y(s.pts.at(-1))})).sort((a,b)=>a.y-b.y);
-  for(let i=1;i<labels.length;i++) if(labels[i].y-labels[i-1].y<16) labels[i].y=labels[i-1].y+16;
+  for(let i=1;i<labels.length;i++) if(labels[i].y-labels[i-1].y<16*z) labels[i].y=labels[i-1].y+16*z;
   series.forEach(s=>{
     const d=s.pts.map((v,i)=>(i?"L":"M")+X(i).toFixed(1)+" "+Y(v).toFixed(1)).join(" ");
     g+=`<path d="${d}" fill="none" stroke="${s.c}" stroke-width="3.5" stroke-linejoin="round" stroke-linecap="round"/><circle cx="${X(n)}" cy="${Y(s.pts.at(-1))}" r="6" fill="${s.c}" stroke="var(--ink)" stroke-width="2"/>`;
   });
-  labels.forEach(l=>{const nm=l.s.name.length>14?l.s.name.slice(0,13)+"…":l.s.name; g+=`<text x="${X(n)+12}" y="${l.y+4}" font-size="13" font-weight="800" fill="${l.s.c}">${esc(nm)} ${fmt(l.s.pts.at(-1))}</text>`});
+  labels.forEach(l=>{const nm=l.s.name.length>14?l.s.name.slice(0,13)+"…":l.s.name; g+=`<text x="${X(n)+12*z}" y="${l.y+4}" font-size="${13*z}" font-weight="800" fill="${l.s.c}">${slim?"":esc(nm)+" "}${fmt(l.s.pts.at(-1))}</text>`});
   box.innerHTML=`<svg width="${w}" height="${h}" viewBox="0 0 ${w} ${h}" role="img" aria-label="Running score by round" font-family="Baloo Bhaijaan 2, sans-serif">${g}</svg>`;
 }
 
 /* ---------- Render ---------- */
+/* Which tab a page belongs to. */
+const TAB={game:"nav-play",start:"nav-play",hall:"hall",player:"hall",recap:"hall",players:"players",more:"more"};
+/* A redraw replaces every button, so put keyboard focus back on the same one. */
+function keepFocus(draw){
+  const el=document.activeElement, key=el&&el.dataset&&el.dataset.action?JSON.stringify(el.dataset):null;
+  draw();
+  if(!key||document.contains(el)) return;
+  for(const b of document.querySelectorAll("[data-action]")) if(JSON.stringify(b.dataset)===key){ b.focus({preventScroll:true}); return; }
+}
 function render(){
-  const g=S.game, m=mode(), inGame=ui.screen==="game";
-  document.body.classList.toggle("m-tv",m==="tv"&&inGame);
-  document.body.classList.toggle("m-remote",m==="remote"&&inGame);
-  document.body.classList.toggle("at-start",!inGame);
-  const app=document.getElementById("app"), pad=app.querySelector(".entry"), padTop=pad?pad.scrollTop:0;
-  app.className=inGame?"":"solo";
-  app.innerHTML= ui.screen==="hall"?hallView(): ui.screen==="players"?playersView(): ui.screen==="player"?profileView(): ui.screen==="recap"?recapView(): ui.screen==="start"?startView(): g==="tarneeb"?tarneebView():likhaView();
-  const pad2=app.querySelector(".entry"); if(pad2) pad2.scrollTop=padTop;
+  const g=S.game, m=mode(), inGame=ui.screen==="game", isT=g==="tarneeb";
+  if(inGame) atBoard=true;
+  document.documentElement.classList.toggle("tv",m==="tv");
+  for(const [c,on] of [["m-tv",m==="tv"&&inGame],["m-remote",m==="remote"&&inGame],["in-game",inGame]]) document.body.classList.toggle(c,on);
+  const app=document.getElementById("app"), pad=app.querySelector("aside.entry"), padTop=pad?pad.scrollTop:0;
+  const views={hall:hallView,players:playersView,player:profileView,recap:recapView,more:moreView,start:startView};
+  keepFocus(()=>{ app.className=inGame?"":"solo"; app.innerHTML=(views[ui.screen]||(isT?tarneebView:likhaView))(); });
+  const pad2=app.querySelector("aside.entry"); if(pad2) pad2.scrollTop=padTop;
   if(ui.screen==="recap") drawRecap();
-  document.body.classList.toggle("many-tables",TABLES.length>1);
-  document.getElementById("now").innerHTML=(TABLES.length>1?`<button class="table-tag" data-action="tables">${esc(tableName())}</button> `:"")+(inGame?(g==="tarneeb"?`<span class="gname">Tarneeb</span> <span class="ar" lang="ar">طرنيب</span>`:`<span class="gname">Likha</span> <span class="ar" lang="ar">ليخة</span>`):"");
-  const G=g==="tarneeb"?S.t:S.l;
-  document.getElementById("btn-undo").disabled=!G.rounds.length;
-  document.getElementById("btn-hall").hidden=ui.screen==="hall";
-  document.body.classList.toggle("in-game",inGame);
-
+  document.getElementById("now").innerHTML=(TABLES.length>1?`<button class="table-tag" data-action="tables">${esc(tableName())}</button>`:"")
+    +(inGame?`<b>${isT?"Tarneeb":"Likha"}</b><span>${isT?"first to "+S.t.s.target:"ends at "+S.l.s.target+", lowest wins"}</span>`:"");
+  document.getElementById("btn-undo").disabled=!gameNow().rounds.length;
+  for(const b of document.querySelectorAll(".nav button")) { if(b.dataset.action===TAB[ui.screen]) b.setAttribute("aria-current","page"); else b.removeAttribute("aria-current"); }
   renderSync();
-  if(P.hview==="chart") requestAnimationFrame(drawChart);
+  if(document.getElementById("chart")) requestAnimationFrame(drawChart);
   flash=null;
-  syncWake();
+  syncWake(); syncBack();
+}
+
+/* The phone's own back button closes a sheet or goes back a page before it leaves the app. */
+let hashNow=location.hash;
+const canGoBack=()=>!modal.hidden||ui.screen!=="start"||!!ui.pick;
+function syncBack(){ hashNow=location.hash; if(canGoBack()&&!(history.state&&history.state.wara2)) history.pushState({wara2:1},"",location.href); }
+addEventListener("popstate",()=>{
+  if(history.state&&history.state.wara2) return;
+  if(location.hash!==hashNow) history.replaceState(null,"",hashNow||location.pathname);
+  if(!modal.hidden) closeModal();
+  else if(ui.pick){ ui={screen:"start",pick:null}; draft=null; render(); }
+  else if(ui.screen==="player"||ui.screen==="recap") goBack();
+  else if(ui.screen!=="start"){ if(ui.screen==="game") atBoard=false; ui={screen:"start",pick:null}; render(); }
+});
+function goBack(){ const prev=ui.prev; ui=prev&&prev.screen?{...prev}:{screen:"start",pick:null}; render(); scrollTo(0,0); }
+/* The Play tab: back to the game you had open, or the setup you were filling in. */
+function goPlay(){
+  if(atBoard&&ui.screen!=="game") ui={screen:"game",pick:null};
+  else if(ui.screen!=="start"&&ui.screen!=="game") ui={screen:"start",pick:draft?draft.g:null};
+  closeSheet(); render(); scrollTo(0,0);
 }
 
 /* ---------- Modal ---------- */
 const modal=document.getElementById("modal");
+let opener=null;
 function openModal(html,cls=""){
   const same=!modal.hidden&&modal.dataset.kind===cls, old=modal.firstElementChild, top=same&&old?old.scrollTop:0;
-  modal.innerHTML=`<div class="sheet ${cls} ${same?"still":""}" role="dialog" aria-modal="true">${html}</div>`;
-  modal.dataset.kind=cls; modal.hidden=false; modal.firstElementChild.scrollTop=top;
-  const f=modal.querySelector("button.go:not(:disabled),button"); f&&f.focus({preventScroll:true});
+  if(modal.hidden) opener=document.activeElement&&document.activeElement.dataset&&document.activeElement.dataset.action?JSON.stringify(document.activeElement.dataset):null;
+  keepFocus(()=>{ modal.innerHTML=`<div class="sheet ${cls} ${same?"still":""}" role="dialog" aria-modal="true" tabindex="-1">${html}</div>`; });
+  const sheet=modal.firstElementChild, h=sheet.querySelector("h2"); if(h) sheet.setAttribute("aria-label",h.textContent);
+  modal.dataset.kind=cls; modal.hidden=false; sheet.scrollTop=top;
+  if(!sheet.contains(document.activeElement)) sheet.focus({preventScroll:true});
+  syncBack();
 }
-function closeModal(){ if(modal.dataset.kind==="whoami"){P.askedMe=true;savePrefs()} modal.hidden=true;modal.innerHTML="";modal.dataset.kind="";ui.pickK=null;edit=null;render()}
-function closeSheet(){ modal.hidden=true; modal.innerHTML=""; modal.dataset.kind=""; ui.pickK=null; edit=null; }
-function go(screen,extra={}){ const prev={...ui}; ui={screen,pick:null,...extra,prev}; render(); scrollTo(0,0); }
+function closeSheet(){
+  const had=!modal.hidden; modal.hidden=true; modal.innerHTML=""; modal.dataset.kind=""; ui.pickK=null; edit=null;
+  if(had&&opener) for(const b of document.querySelectorAll("[data-action]")) if(JSON.stringify(b.dataset)===opener){ b.focus({preventScroll:true}); break; }
+  opener=null;
+}
+function closeModal(){ if(modal.dataset.kind==="whoami"){P.askedMe=true;savePrefs()} closeSheet(); render(); }
+function go(screen,extra={}){ const {prev,...now}=ui; ui={screen,pick:null,...extra,prev:prev&&["player","recap"].includes(now.screen)?{...now,prev}:now}; render(); scrollTo(0,0); }
 function formError(anchor,msg){
   if(!anchor) return; let e=anchor.parentElement.querySelector(".form-err");
   if(!e){ e=document.createElement("p"); e.className="form-err"; e.setAttribute("role","alert"); anchor.insertAdjacentElement("afterend",e); }
   e.textContent=msg;
 }
+/* After a seat is filled: on to the next empty one, or done. */
+function pickNext(){
+  const k=nextEmpty(draft); if(!k){ closeSheet(); render(); return; }
+  ui.pickK=k; render(); openModal(pickerHTML(k),"picker");
+}
+document.addEventListener("submit",async ev=>{
+  if(ev.target.id!=="rename-player") return;
+  ev.preventDefault();
+  const f=ev.target, pl=playerById(f.dataset.pid), name=f.querySelector("input").value.trim();
+  if(!pl||!name||name===pl.name) return;
+  try{
+    const {status,data}=await api("PATCH","/api/players/"+encodeURIComponent(pl.id),{name});
+    if(status>=400) throw new Error(data&&data.error||"Couldn't rename");
+    pl.name=data.name; saveRoster(); SFX.tap(); closeSheet(); render();
+  }catch(e){ formError(f,e.message); }
+});
 /* Adding a player from the seat picker, the players page or "who are you". */
 document.addEventListener("submit",async ev=>{
   if(ev.target.id!=="add-player") return;
@@ -918,7 +941,7 @@ document.addEventListener("submit",async ev=>{
     else if(f.dataset.k&&draft){
       const k=f.dataset.k, at=slotKeys(draft).find(x=>x!==k&&getSlot(draft,x)===pl.id);
       if(at) setSlot(draft,at,getSlot(draft,k));
-      setSlot(draft,k,pl.id); closeSheet();
+      setSlot(draft,k,pl.id); ui.fair=""; pickNext();
     } else input.value="";
     SFX.tap(); render();
   }catch(e){ btn.disabled=false; formError(f,e.message); }
@@ -936,9 +959,9 @@ function settingsHTML(){
       ${seg("Kaboot (bid 13 and take all 13)","kaboot",[["normal","Scores like any round"],["wins","Wins the game on the spot"]],s.kaboot)}
       <h3>Team names</h3>
       <div class="team-names">${[0,1].map(i=>`<fieldset class="t${i}"><legend>${esc(tpair(i)||"Team "+(i+1))}</legend>
-        <input id="set-t${i}" data-name="t-${i}" value="${esc(S.t.teams[i])}" maxlength="30" aria-label="Team ${i+1} name">
+        <div class="tn-row"><input id="set-t${i}" data-name="t-${i}" value="${esc(S.t.teams[i])}" maxlength="30" aria-label="Team ${i+1} name"><button data-action="dice" data-v="${i}" aria-label="Random name for team ${i+1}" title="Random team name">${ICON.die}</button></div>
       </fieldset>`).join("")}</div>
-      <p class="hint">Rule changes apply from the next round. To change who's playing, start a new game from the menu.</p>
+      <p class="hint">Rule changes apply from the next round. To change who's playing, start a new game.</p>
       <div class="row end"><button class="ghost" data-action="reset-tallies">Clear games-won tally</button><button class="go" data-action="close">Done</button></div>`;
   }
   const s=S.l.s;
@@ -948,19 +971,19 @@ function settingsHTML(){
     ${seg("Partners (players sitting across from each other)","partners",[[false,"Every player for themselves"],[true,"Partners"]],s.partners)}
     <h3>Who sits where</h3>
     <p class="hint">${(()=>{const m=seatMap();return [0,1,2,3].map(i=>SEAT_LABEL[m[i]]+": <b>"+esc(pname(i))+"</b>").join(" · ")})()}</p>
-    <p class="hint">To change who's playing, start a new game from the menu. Each round is 36 points: 13 hearts, Queen of ♠ for 13, 10♦ for 10 (doubled: 26 and 20).</p>
+    <p class="hint">To change who's playing, start a new game. Each round is 36 points: 13 hearts, Queen of ♠ for 13, 10♦ for 10 (doubled: 26 and 20).</p>
     <div class="row end"><button class="ghost" data-action="reset-tallies">Clear wins and losses</button><button class="go" data-action="close">Done</button></div>`;
 }
 function screenHTML(){
   const m=mode();
   const st={live:["live","Synced. Rounds entered on any screen show up on all of them."],connecting:["connecting","Connecting to the server…"],slow:["slow","Reconnecting… Scores still save on this screen and catch up when it's back."],error:["error","Can't reach the server. Scores still save on this screen and sync when it's back."]}[syncStatus]||["",""];
   return `<h2>Screens</h2>
-    ${seg("This screen shows","mode",[["both","Board and entry pad"],["tv","TV: board only"],["remote","Phone remote: entry pad only"]],m,"mode")}
+    ${seg("This screen shows","mode",[["both","Laptop"],["tv","TV"],["remote","Phone"]],m,"mode")}
     <div class="status"><span class="dot-sync ${st[0]}"></span><span>${st[1]}</span></div>
     <button class="ghost" data-action="join">Show the QR code to join</button>
     <h3>Phone as a remote</h3>
     <ol>
-      <li>On the laptop plugged into the TV, open <b>${esc(location.host)}</b>, pick <b>TV: board only</b>, then Full screen.</li>
+      <li>On the laptop plugged into the TV, open <b>${esc(location.host)}</b>, pick <b>TV</b>, then Full screen.</li>
       <li>On your phone, scan the QR code on the TV and sign in. It starts as the remote on its own.</li>
       <li>Click once anywhere on the laptop page so the TV is allowed to play sounds.</li>
     </ol>
@@ -969,32 +992,25 @@ function screenHTML(){
     <p class="hint">Shortcuts on the laptop: U undo, C shot clock, F full screen.</p>
     <div class="row end"><button class="ghost" data-action="fullscreen">Full screen</button><button class="go" data-action="close">Done</button></div>`;
 }
-function menuHTML(){
-  const inGame=ui.screen==="game";
-  const items=[];
-  if(inGame) items.push(["settings","Rules & team names"],["new","New game"]);
-  if(ui.screen!=="hall") items.push(["hall","Hall of Shame"]);
-  if(archiveList().length) items.push(["recap","Night recap"]);
-  items.push(["tables","Tables"],["join","Invite with a QR code"]);
-  if(P.me&&playerById(P.me)) items.push(["mystats","My stats"]);
-  items.push(["players","Players"],["whoami",P.me&&playerById(P.me)?"Not "+meName()+"? Switch":"Who are you?"]);
-  items.push(["sound",P.sound?"Turn sound off":"Turn sound on"]);
-  if("vibrate" in navigator) items.push(["haptics",P.haptics?"Turn vibration off":"Turn vibration on"]);
-  items.push(["screen","Screens & sync"],["logout","Sign out on this device"]);
-  return `<h2>Menu</h2>${meName()?`<p class="hint">Signed in as a player: <b>${esc(meName())}</b></p>`:""}<div class="menu-list">${items.map(([a,l])=>`<button data-action="${a}">${a==="screen"?`<span class="dot-sync ${syncStatus==="local"?"":syncStatus}"></span>`:""}${l}</button>`).join("")}</div>
-    <div class="row end"><button class="ghost" data-action="close">Close</button></div>`;
+/* Everything about the game that's on. The TV has no tabs, so its menu carries those too. */
+function gameMenuHTML(){
+  const b=(a,l)=>`<button class="line" data-action="${a}"><span class="line-main"><b>${l}</b></span></button>`, tv=mode()==="tv";
+  return `<div class="sheet-head"><h2>${S.game==="likha"?"Likha":"Tarneeb"} <small>${esc(tableName())}</small></h2><button class="ghost sm" data-action="close">Done</button></div>
+    <div class="group">${b("new","New game")}${b("settings",S.game==="tarneeb"?"Rules and team names":"Rules")}${b("clock","Shot clock")}</div>
+    <div class="group">${b("join","Invite with a QR code")}${b("tables","Tables")}${b("screen","Screens and TV")}</div>
+    ${tv?`<div class="group">${b("hall","Hall of Shame")}${b("recap","Night recap")}${b("more","More")}</div>`:""}`;
 }
 function clockHTML(){
   const names=S.game==="tarneeb"?[0,1].flatMap(i=>[tplayer(i,0),tplayer(i,1)]).filter(Boolean):[0,1,2,3].map(pname);
-  return `<h2>Shot clock</h2><p class="hint">Who's taking forever?</p>
-    <div class="four">${names.map(n=>`<button class="chip wide" data-action="clock-start" data-who="${esc(n)}">${esc(n)}</button>`).join("")}</div>
+  return `<h2>Shot clock</h2><p class="hint">Whose turn is it?</p>
+    <div class="two">${names.map(n=>`<button class="chip wide" data-action="clock-start" data-who="${esc(n)}">${esc(n)}</button>`).join("")}</div>
     ${seg("Seconds","clockDur",[[15,"15"],[30,"30"],[45,"45"],[60,"60"]],S.clockDur,"clockdur")}
     <div class="row end"><button class="ghost" data-action="close">Cancel</button></div>`;
 }
 function showWin(title,sub,line){
-  openModal(`<p class="eyebrow">${S.game==="likha"?"Likha · ليخة":"Tarneeb · طرنيب"}</p>
-    <h2>${esc(title)}</h2><p class="sub">${esc(sub)}</p>
-    <div class="row"><button class="go" data-action="rematch">Rematch</button><button class="ghost" data-action="recap">Night recap</button><button class="ghost" data-action="close">Look at the board</button></div>`,"win");
+  openModal(`<p class="hint">Game over</p><h2>${esc(title)}</h2><p class="sub">${esc(sub)}</p>
+    <button class="go" data-action="rematch">Rematch</button>
+    <div class="two"><button class="ghost" data-action="recap">Night recap</button><button class="ghost" data-action="close">See the board</button></div>`,"win");
   SFX.win(); confetti(220);
 }
 
@@ -1094,8 +1110,13 @@ async function api(method,path,body){
   if(!r.ok&&r.status!==409) throw Object.assign(new Error((data&&data.error)||"HTTP "+r.status),{status:r.status,data});
   return {status:r.status,data};
 }
+/* Only speaks up when something is wrong, and only if it lasts more than a moment. */
+let syncTimer=null;
 function renderSync(){
-  for(const id of ["sync-dot","sync-dot2"]){const d=document.getElementById(id); if(d) d.className="dot-sync "+syncStatus;}
+  const t=document.getElementById("sync-text"); if(t) t.textContent=syncText();
+  const note=document.getElementById("sync-note"), bad=syncStatus==="slow"||syncStatus==="error";
+  if(!bad){ clearTimeout(syncTimer); syncTimer=null; note.hidden=true; }
+  else if(note.hidden&&!syncTimer) syncTimer=setTimeout(()=>{syncTimer=null; note.hidden=false;},2500);
   const hint=document.getElementById("sound-hint");
   if(hint) hint.hidden=!(P.sound&&mode()==="tv"&&!(AC&&AC.state==="running"));
 }
@@ -1136,7 +1157,7 @@ function applyRemote(data,initial){
   // close a win screen everywhere once someone hits rematch
   if(!modal.hidden&&modal.dataset.kind==="win"){
     const G=S.game==="likha"?S.l:S.t;
-    if(!G.over){modal.hidden=true;modal.innerHTML="";modal.dataset.kind=""}
+    if(!G.over) closeSheet();
   }
   if(document.activeElement&&document.activeElement.matches("input")&&keepGame===S.game&&modal.hidden) return; // don't yank a name being typed
   render();
@@ -1160,7 +1181,7 @@ function connectEvents(){
     ROSTER=list; saveRoster();
     if(P.me&&!playerById(P.me)){P.me="";savePrefs()}
     maybeAskWho();
-    if(document.activeElement&&document.activeElement.matches(".pl-name,#new-player")) return; // don't yank a name being typed
+    if(document.activeElement&&document.activeElement.matches("#new-player,#rename")) return; // don't yank a name being typed
     if(!modal.hidden&&modal.dataset.kind==="picker"&&ui.pickK) openModal(pickerHTML(ui.pickK),"picker");
     render();
   });
@@ -1184,7 +1205,7 @@ function connectEvents(){
     if(first){
       first=false;
       const initial=!booted; booted=true;
-      if(!data){ if(!S.rev) S.rev=Date.now(); flush(); return; }   // brand-new server: give it our state
+      if(!data){ if(!S.rev) S.rev=Date.now(); flush(); loadArchive(); return; }   // new table: give it our state
       if(initial){ seenFx=data.fx&&data.fx.id; seenClock=data.clock&&data.clock.id; }
       if((data.rev||0)>(S.rev||0)) applyRemote(data,initial);
       else if((data.rev||0)<(S.rev||0)) flush();   // this screen changed things while offline
@@ -1224,7 +1245,7 @@ function undo(){
   const G=gameNow(); if(!G.rounds.length) return;
   G.rounds.pop(); SFX.tap(); showChange();
 }
-function rematch(){ freshGame(); S.fx=null; closeSheet(); save(); render(); }
+function rematch(){ stopFx(); freshGame(); S.fx=null; closeSheet(); save(); render(); }
 function setSetting(key,raw){
   const G=S.game==="tarneeb"?S.t:S.l;
   let v=raw; if(key==="target") v=Number(raw); if(key==="opp"||key==="partners") v=raw==="true";
@@ -1249,17 +1270,19 @@ document.addEventListener("click",ev=>{
   // the same round form fills in the next round or, inside the sheet, fixes an old one
   const ed=el.dataset.ed&&edit, T=S.t, L=S.l, te=ed?edit.e:T.e, le=ed?edit.e:L.e;
   const filled=()=>{ SFX.tap(); if(ed){edit.sure=false;openModal(editHTML(),"edit")} else {save();render()} };
-  if(modal.dataset.kind==="menu"&&modal.contains(el)&&a!=="close"){modal.hidden=true;modal.innerHTML="";modal.dataset.kind=""}
+  const page=(s,x)=>{ closeSheet(); stopFx(); go(s,x); };
   switch(a){
     case "noop": break;
-    case "menu": openModal(menuHTML(),"menu"); break;
+    case "gmenu": openModal(gameMenuHTML(),"menu"); break;
+    case "nav-play": goPlay(); break;
+    case "more": page("more"); break;
     case "pick": ui.pick=el.dataset.g; draft=makeDraft(ui.pick); SFX.tap(); render(); scrollTo(0,0); break;
     case "shuffle": ui.fair=""; shuffleDraft(); SFX.tap(); render(); break;
     case "rtab": P.rtab=el.dataset.v2; savePrefs(); SFX.tap(); render(); scrollTo(0,0); break;
-    case "haptics": P.haptics=!P.haptics; savePrefs(); hap(30); break;
+    case "haptics": P.haptics=!P.haptics; savePrefs(); hap(30); render(); break;
     case "fair": ui.fair=fairDraft(); SFX.tap(); render(); break;
     case "toggle-rules": ui.rules=!ui.rules; SFX.tap(); render(); break;
-    case "quick-deal": draft=makeDraft(S.game); startGame(); break;
+    case "quick-deal": stopFx(); draft=makeDraft(S.game); startGame(); break;
     case "edit-round": openEdit(v); break;
     case "edit-save": finishEdit(false); break;
     case "edit-delete": if(edit.sure) finishEdit(true); else {edit.sure=true; openModal(editHTML(),"edit")} break;
@@ -1272,7 +1295,7 @@ document.addEventListener("click",ev=>{
       api("DELETE","/api/tables/"+encodeURIComponent(TABLE)).then(tableGone).catch(()=>{}); break;
     }
     case "join": openModal(joinHTML(),"joinsheet"); break;
-    case "recap": closeSheet(); stopFx(); go("recap"); break;
+    case "recap": page("recap",{night:el.dataset.k}); break;
     case "recap-night": ui.night=el.dataset.k; render(); scrollTo(0,0); break;
     case "recap-share": shareRecap(); break;
     case "unpick": ui.pick=null; draft=null; render(); break;
@@ -1280,25 +1303,28 @@ document.addEventListener("click",ev=>{
     case "ddice": { let n; do{n=pick(TEAM_NAMES)}while(n===draft.teams[1-v]||n===draft.teams[v]); draft.teams[v]=n; SFX.tap(); render(); break; }
     case "deal": startGame(); break;
     case "continue": ui={screen:"game",pick:null}; draft=null; SFX.tap(); render(); break;
-    case "hall": go("hall"); break;
-    case "hall-back": case "back": { const prev=ui.prev; ui=prev&&prev.screen?{...prev}:{screen:"start",pick:null}; render(); scrollTo(0,0); break; }
-    case "players": closeSheet(); go("players"); break;
-    case "profile": closeSheet(); go("player",{key:el.dataset.key}); break;
+    case "hall": page("hall"); break;
+    case "back": goBack(); break;
+    case "players": page("players"); break;
+    case "player-sheet": openModal(playerSheet(el.dataset.pid),"player"); break;
+    case "profile": page("player",{key:el.dataset.key}); break;
     case "mystats": go("player",{key:P.me}); break;
     case "whoami": openModal(whoamiHTML(),"whoami"); break;
-    case "setme": setMe(el.dataset.pid); if(modal.dataset.kind==="whoami") closeSheet(); SFX.tap(); render(); break;
+    case "setme": setMe(el.dataset.pid); closeSheet(); SFX.tap(); render(); break;
     case "notme": P.askedMe=true; savePrefs(); closeSheet(); break;
     case "pickseat": ui.pickK=el.dataset.k; openModal(pickerHTML(ui.pickK),"picker"); break;
     case "choose": {
       const k=el.dataset.k, pid=el.dataset.pid, cur=getSlot(draft,k);
       const at=slotKeys(draft).find(x=>x!==k&&getSlot(draft,x)===pid);
       if(at) setSlot(draft,at,cur); // swap seats
-      ui.fair=""; setSlot(draft,k,pid); closeSheet(); SFX.tap(); render(); break;
+      ui.fair=""; setSlot(draft,k,pid); SFX.tap();
+      if(cur){ closeSheet(); render(); } else pickNext(); // changing one seat closes; filling them carries on
+      break;
     }
     case "clearseat": ui.fair=""; setSlot(draft,el.dataset.k,""); closeSheet(); render(); break;
     case "hide": case "unhide": {
       const pid=el.dataset.pid, hidden=a==="hide";
-      api("PATCH","/api/players/"+encodeURIComponent(pid),{hidden}).then(()=>{const pl=playerById(pid); if(pl){pl.hidden=hidden;saveRoster()} render()}).catch(e=>formError(el.closest(".pl-row"),e.message));
+      api("PATCH","/api/players/"+encodeURIComponent(pid),{hidden}).then(()=>{const pl=playerById(pid); if(pl){pl.hidden=hidden;saveRoster()} closeSheet(); render()}).catch(e=>formError(el,e.message));
       break;
     }
     case "logout":
@@ -1307,7 +1333,7 @@ document.addEventListener("click",ev=>{
         toLogin();
       });
       break;
-    case "sound": P.sound=!P.sound; savePrefs(); render(); if(P.sound) SFX.point(); break;
+    case "sound": P.sound=!P.sound; savePrefs(); render();  if(P.sound) SFX.point(); break;
     case "fullscreen": fullscreen(); break;
     case "screen": openModal(screenHTML(),"screen"); break;
     case "mode": setMode(el.dataset.val); break;
@@ -1318,25 +1344,25 @@ document.addEventListener("click",ev=>{
     case "reset-tallies":
       if(S.game==="tarneeb") T.wins=[0,0]; else {L.wins=[0,0,0,0];L.losses=[0,0,0,0]}
       save(); render(); break;
-    case "new": ui={screen:"start",pick:null}; draft=null; closeSheet(); stopLocalClock(); render(); break;
+    case "new": stopFx(); closeSheet(); ui={screen:"start",pick:null}; draft=null; atBoard=false; stopLocalClock(); render(); break;
     case "wipe-stats":
-      openModal(`<h2>Wipe the Hall of Shame?</h2><p class="hint">Every finished game on record is deleted, on all synced screens. Current games are not touched. This can't be undone.</p>
-        <div class="row end"><button class="ghost" data-action="close">Keep the shame</button><button class="go" data-action="wipe-confirm">Wipe it</button></div>`); break;
-    case "wipe-confirm": modal.hidden=true; archiveWipe(); break;
+      openModal(`<h2>Wipe all stats?</h2><p class="hint">Every finished game on record is deleted, on all synced screens. Current games are not touched. This can't be undone.</p>
+        <div class="row end"><button class="ghost" data-action="close">Keep them</button><button class="go" data-action="wipe-confirm">Wipe it</button></div>`); break;
+    case "wipe-confirm": closeSheet(); archiveWipe(); break;
     case "rematch": rematch(); break;
     case "undo": undo(); break;
-    case "clock": openModal(clockHTML(),"clock"); break;
-    case "clockdur": S.clockDur=Number(el.dataset.val); save(); openModal(clockHTML(),"clock"); break;
+    case "clock": openModal(clockHTML(),"turns"); break;
+    case "clockdur": S.clockDur=Number(el.dataset.val); save(); openModal(clockHTML(),"turns"); break;
     case "clock-start": {
       const c={id:newId(),who:el.dataset.who,dur:S.clockDur||30,state:"run"};
-      S.clock=c; seenClock=c.id; startLocalClock(c); modal.hidden=true; save(); break;
+      S.clock=c; seenClock=c.id; startLocalClock(c); closeSheet(); save(); break;
     }
     case "clock-stop":
       if(S.clock){S.clock={...S.clock,state:"stop"}; save()}
       stopLocalClock(); break;
     case "dice": {
       const other=T.teams[1-v]; let n; do{n=pick(TEAM_NAMES)}while(n===other||n===T.teams[v]);
-      T.teams[v]=n; SFX.tap(); save(); render(); break;
+      T.teams[v]=n; SFX.tap(); save(); render(); openModal(settingsHTML(),"settings"); break;
     }
     case "t-b": te.b=v; te.p=el.dataset.p==null?null:Number(el.dataset.p); filled(); break;
     case "t-bid": te.bid=te.bid===v?null:v; filled(); break;
@@ -1363,30 +1389,25 @@ document.addEventListener("input",ev=>{
   if(parts[0]==="t") S.t.teams[Number(parts[1])]=ev.target.value;
   save();
 });
-document.addEventListener("change",async ev=>{
-  const el=ev.target;
-  if(el.classList&&el.classList.contains("pl-name")){
-    const pl=playerById(el.dataset.pid); if(!pl) return;
-    const name=el.value.trim(); if(!name||name===pl.name){ el.value=pl.name; return; }
-    try{ const {status,data}=await api("PATCH","/api/players/"+encodeURIComponent(pl.id),{name});
-      if(status>=400) throw new Error(data&&data.error||"Couldn't rename");
-      pl.name=data.name; saveRoster(); SFX.tap(); render();
-    }catch(e){ el.value=pl.name; formError(el.closest(".pl-row"),e.message); }
-    return;
-  }
+document.addEventListener("change",ev=>{
   if(ev.target.dataset&&ev.target.dataset.name&&modal.hidden) render();
 });
 document.addEventListener("keydown",ev=>{
   if(ev.key==="Escape"&&!modal.hidden){ closeModal(); return; }
+  if(ev.key==="Tab"&&!modal.hidden){ // keep Tab inside the open sheet
+    const f=[...modal.querySelectorAll("button:not(:disabled),input")], a=document.activeElement, end=ev.shiftKey?f[0]:f.at(-1);
+    if(f.length&&(a===end||!modal.contains(a)||(ev.shiftKey&&!f.includes(a)))){ ev.preventDefault(); (ev.shiftKey?f.at(-1):f[0]).focus(); }
+    return;
+  }
   if(ev.target.matches("input")){ if(ev.key==="Enter") ev.target.blur(); return; }
   const k=ev.key.toLowerCase();
   if(k==="f") fullscreen();
   if(ui.screen!=="game") return;
   if(k==="u"&&modal.hidden) undo();
-  if(k==="c"&&modal.hidden) openModal(clockHTML(),"clock");
+  if(k==="c"&&modal.hidden) openModal(clockHTML(),"turns");
 });
 addEventListener("hashchange",render);
-let rz=null; addEventListener("resize",()=>{clearTimeout(rz);rz=setTimeout(()=>{if(P.hview==="chart")drawChart()},150)});
+let rz=null, laidOut=mode(); addEventListener("resize",()=>{ if(mode()!==laidOut){ laidOut=mode(); render(); } clearTimeout(rz);rz=setTimeout(()=>{if(document.getElementById("chart")) drawChart()},150)});
 
 /* ---------- Boot ---------- */
 loadPrefs(); loadLocalArchive(); loadPend(); loadRoster();
