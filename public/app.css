@@ -166,6 +166,33 @@ main{padding:calc(12px + env(safe-area-inset-top)) calc(14px + env(safe-area-ins
 .fair{color:var(--mint);font-weight:600}
 .setup{min-height:calc(100dvh - var(--nav) - var(--safe-b) - env(safe-area-inset-top) - 28px)}
 
+/* ---------- Game nights and tournaments ---------- */
+.champ{background:var(--cream);color:var(--ink)}
+.champ p{color:#4a5f5c;font-weight:600}
+.champ h2{overflow-wrap:anywhere}
+.next-up{text-align:center;color:var(--muted);font-weight:600}
+.next-up b{color:var(--cream)}
+.ghost.wrap{white-space:normal;padding-block:8px 6px}
+.pairs{display:flex;flex-direction:column;gap:8px}
+.pairs>div{display:grid;grid-template-columns:1fr 1fr;gap:6px;background:var(--tile);border-radius:var(--r-lg);padding:6px}
+.pairs .person{min-height:52px}
+.standings td:first-child{white-space:normal;color:var(--cream);overflow-wrap:anywhere}
+.standings :is(th,td):not(:first-child){text-align:right;padding-inline:6px}
+.standings tr>:last-child{padding-right:14px}.standings tr>:first-child{padding-left:14px}
+.standings tbody tr:first-child td{border-top-color:var(--edge)}
+.bracket{display:flex;flex-direction:column;gap:18px}
+.bracket section{display:flex;flex-direction:column;gap:8px;min-width:0}
+.b-col{display:flex;flex-direction:column;gap:8px}
+.match{display:block;width:100%;background:var(--tile);border-radius:var(--r);padding:8px 14px 6px;text-align:left}
+.match>span{display:flex;justify-content:space-between;gap:12px;min-height:30px;align-items:center;font-weight:600}
+.match b{font-weight:600;min-width:0;overflow-wrap:anywhere}
+.match i{font:400 1.25rem/1 var(--display);padding-top:3px}
+.match .won b{font-weight:800}
+.match .lost,.match:disabled{color:var(--muted)}
+.match small{display:block;color:var(--muted);font-weight:600}
+.match.ready{box-shadow:inset 0 0 0 2px var(--cream)}
+.match.live{box-shadow:inset 0 0 0 2px var(--mint)}.match.live small{color:var(--mint)}
+
 /* ---------- Pickers ---------- */
 .people{display:grid;grid-template-columns:1fr 1fr;gap:8px}
 .person{min-height:60px;padding:8px 12px 5px;border-radius:var(--r);background:var(--raised);text-align:left;line-height:1.2;min-width:0}
@@ -412,6 +439,12 @@ summary::after{content:"+";margin-left:8px;font-size:1.3rem}
   .clock{inset:auto 24px 24px auto;min-width:340px}
   .game-card{min-height:280px}
   .people{grid-template-columns:repeat(3,1fr)}
+  .bracket{flex-direction:row;gap:20px;overflow-x:auto;padding-bottom:4px}
+  .bracket section{flex:1 1 0;min-width:220px}
+  .bracket.ko .b-col{flex:1;justify-content:space-around}
+  .bracket.rr{display:grid;grid-template-columns:repeat(auto-fill,minmax(240px,1fr))}
+  .cup .resume,.cup>.ghost{max-width:620px}
+  .cup>.ghost{align-self:flex-start;width:auto}
   /* board */
   .m-remote main{overflow:auto}
   .in-game:not(.m-remote) main{display:grid;gap:20px;grid-template-columns:minmax(0,1fr) minmax(330px,400px);padding:20px 24px}

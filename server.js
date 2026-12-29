@@ -33,6 +33,7 @@ const TABLES_FILE = path.join(DATA_DIR, "tables.json");
 const OLD_STATE_FILE = path.join(DATA_DIR, "state.json"); // from before there were several tables
 const ARCHIVE_FILE = path.join(DATA_DIR, "archive.json");
 const PLAYERS_FILE = path.join(DATA_DIR, "players.json");
+const EVENTS_FILE = path.join(DATA_DIR, "events.json");
 const SECRET_FILE = path.join(DATA_DIR, "session-secret");
 
 /* ---------- Storage ---------- */
@@ -43,6 +44,11 @@ const newTable = (id, name) => ({ id, name, rev: 0, state: null, updatedAt: Date
 let tables = { main: newTable("main", "Table 1") };
 let archive = {}; // id -> finished game record
 let players = []; // [{ id, name, hidden, createdAt }]
+// Tonight's game night and the tournaments, shared by every table. Each has its own
+// rev, and a save has to name the one it started from, so two phones can't undo each other.
+const EVENT_KEYS = ["night", "cups"];
+const MAX_EVENT_BYTES = 256 * 1024;
+let events = { night: { rev: 0, data: null }, cups: { rev: 0, data: null } };
 let sessionKey = null;
 
 function readJson(file, fallback) {
@@ -69,6 +75,8 @@ function loadData() {
   }
   const a = readJson(ARCHIVE_FILE, {});
   if (a && typeof a === "object" && !Array.isArray(a)) archive = a;
+  const ev = readJson(EVENTS_FILE, null);
+  if (isObj(ev)) for (const k of EVENT_KEYS) if (isObj(ev[k])) events[k] = { rev: Number(ev[k].rev) || 0, data: isObj(ev[k].data) ? ev[k].data : null };
   const p = readJson(PLAYERS_FILE, null);
   if (Array.isArray(p)) {
     players = p;
@@ -303,6 +311,7 @@ function tableSummary(t) {
     rounds: rounds.length,
     // dealt (or played) and not finished, the same rule the app uses
     active: open && (rounds.length > 0 || Date.now() - (Number(s.dealtAt) || 0) < 6 * 3600e3),
+    cup: open && isObj(s.cup) ? { id: String(s.cup.id), m: String(s.cup.m) } : null, // the tournament match being played
     players: g && Array.isArray(g.players) ? g.players.flat().filter((x) => typeof x === "string" && x) : [],
   };
 }
@@ -440,6 +449,7 @@ async function handleApi(req, res, url) {
     const table = Object.hasOwn(tables, want) ? tables[want] : null;
     sendEvent(res, "players", players);
     sendEvent(res, "tables", tableList());
+    sendEvent(res, "events", events);
     if (!table) {
       sendEvent(res, "gone", {}); // closed while this screen was away; it moves to Table 1
       return res.end();
@@ -505,6 +515,21 @@ async function handleApi(req, res, url) {
       announceTables();
       return json(res, 200, { rev });
     }
+  }
+
+  if (p === "/api/events-state" && req.method === "GET") return json(res, 200, events);
+  const ek = p.match(/^\/api\/events-state\/(night|cups)$/);
+  if (ek && req.method === "PUT") {
+    const key = ek[1];
+    const body = await readBody(req);
+    if (!isObj(body.data)) return json(res, 400, { error: "Expected { base, data }" });
+    if (JSON.stringify(body.data).length > MAX_EVENT_BYTES) return json(res, 413, { error: "Too much to save" });
+    if (Number(body.base) !== events[key].rev) return json(res, 409, events[key]); // changed on another screen first
+    events[key] = { rev: events[key].rev + 1, data: body.data };
+    const saved = events[key];
+    await persist(EVENTS_FILE, events);
+    broadcast("events", events);
+    return json(res, 200, { rev: saved.rev });
   }
 
   if (p === "/api/players") {

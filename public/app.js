@@ -1,5 +1,5 @@
 /* Shown under More, and by /api/health. Keep it the same as package.json. */
-const VERSION="2.2.0";
+const VERSION="2.3.0";
 
 /* ---------- Copy ---------- */
 const TEAM_NAMES=["Yalla Habibi FC","The Overbidders","Abu Kaboot & Sons","Team Inshallah","The Tarneeb Mafia","Za'atar Assassins","Teta's Favorites","Shawarma Superstars","Kaak Kings","Card Sharks of Beirut","Wallah Kenna Rab7anin","Team Ma Ba3ref","El Arguile Gang","Khalas Crew","Hummus Among Us","Allo? Kaboot?","Sare2in el Tricks","Set Again FC","Wara2 Ammo","Manou2che Mafia"];
@@ -101,14 +101,14 @@ function startGame(){
     S.l.players=[...d.players];
     Object.assign(S.l,{s:{...d.s}});
   }
-  S.game=d.g; S.fx=null; freshGame(); ui={screen:"game",pick:null}; draft=null;
+  S.game=d.g; S.fx=null; freshGame(); S.cup=d.cup||null; ui={screen:"game",pick:null}; draft=null;
   SFX.point(); save(); render(); scrollTo(0,0);
 }
 /* Empties the scores for whichever game is on. */
 function freshGame(){
   const isT=S.game==="tarneeb", G=isT?S.t:S.l;
   Object.assign(G,{rounds:[],over:null,endedAt:null,gid:newId(),e:isT?{b:null,p:null,bid:null,tr:null}:{q:null,qd:false,d:null,dd:false,h:[0,0,0,0]}});
-  S.dealtAt=Date.now(); P.rtab="entry"; savePrefs();
+  S.dealtAt=Date.now(); S.cup=null; P.rtab="entry"; savePrefs();
 }
 function save(){
   S.rev=Math.max((S.rev||0)+1,Date.now());
@@ -244,6 +244,7 @@ function savePend(){try{localStorage.setItem(PENDKEY,JSON.stringify(PEND))}catch
 function loadPend(){try{PEND=JSON.parse(localStorage.getItem(PENDKEY))||{}}catch(e){PEND={}}}
 function archiveAdd(rec){
   rec=JSON.parse(JSON.stringify(rec));
+  if(S.cup&&rec.id===gameNow().gid) rec.cup=S.cup; // which tournament match this was
   setArchive(archiveList().filter(a=>a.id!==rec.id).concat(rec));
   PEND[rec.id]=rec; savePend(); sendPend();
 }
@@ -492,7 +493,7 @@ function lEntry(){
 function overPanel(){
   const w=winText();
   return `<div class="over-panel"><p class="hint">Game over</p><h2>${esc(w.title)}</h2><p>${esc(w.sub)}</p>
-    <button class="go" data-action="rematch">Rematch</button>
+    <div class="stack" id="after-game">${afterGame()}</div>
     <div class="two"><button class="ghost" data-action="new">New game</button><button class="ghost" data-action="recap">Night recap</button></div>
     <p class="hint">Typo in a round? Fix it from the round list and the result updates.</p></div>`;
 }
@@ -598,7 +599,7 @@ function startView(){
     top=`<div class="resume"><p class="hint">${t?"Tarneeb":"Likha"}, round ${gameNow().rounds.length+1}</p>
       <div class="rs-scores n${tot.length}">${tot.map((v,i)=>`<div style="--c:${t?PCOL[i]:lcol(i)}"><span>${esc(names[i])}</span><b>${fmt(v)}</b></div>`).join("")}</div>
       <button class="go" data-action="continue">Continue</button><button class="linkish center-self" data-action="cancel-game">Cancel this game</button></div>`;
-  } else {
+  } else if(!(top=eventCard())) {
     const d=makeDraft(S.game);
     if(draftReady(d)) top=`<div class="resume quick-deal"><p class="hint">Same crew as last time?</p><p class="lineup">${lineup(d)}</p>
       <button class="go" data-action="quick-deal">Deal ${d.g==="tarneeb"?"Tarneeb":"Likha"}</button><p class="hint small">${esc(rulesLine(d))}</p></div>`;
@@ -610,6 +611,7 @@ function startView(){
       ${top}
       <div class="sec-head"><h3>New game</h3></div>
       <div class="pick">${tile("tarneeb","Tarneeb","طرنيب","♠","First to "+S.t.s.target)}${tile("likha","Likha","ليخة","♥","Ends at "+S.l.s.target)}</div>
+      ${eventLines()}
       ${TABLES.length>1?`<div class="sec-head"><h3>Tables</h3></div>${tableRows()}`:""}
       ${tv?"":lastNight()}
       ${TABLES.length<2&&inProgress()?`<p class="hint">Another group playing too? <button class="linkish" data-action="table-new">Open a second table</button></p>`:""}
@@ -891,7 +893,7 @@ function drawChart(){
 
 /* ---------- Render ---------- */
 /* Which tab a page belongs to. */
-const TAB={game:"nav-play",start:"nav-play",hall:"hall",player:"hall",recap:"hall",players:"players",more:"more"};
+const TAB={game:"nav-play",start:"nav-play",hall:"hall",player:"hall",recap:"hall",night:"nav-play",cup:"nav-play",players:"players",more:"more"};
 /* A redraw replaces every button, so put keyboard focus back on the same one. */
 function keepFocus(draw){
   const el=document.activeElement, key=el&&el.dataset&&el.dataset.action?JSON.stringify(el.dataset):null;
@@ -905,7 +907,7 @@ function render(){
   document.documentElement.classList.toggle("tv",m==="tv");
   for(const [c,on] of [["m-tv",m==="tv"&&inGame],["m-remote",m==="remote"&&inGame],["in-game",inGame]]) document.body.classList.toggle(c,on);
   const app=document.getElementById("app"), pad=app.querySelector("aside.entry"), padTop=pad?pad.scrollTop:0;
-  const views={hall:hallView,players:playersView,player:profileView,recap:recapView,more:moreView,start:startView};
+  const views={hall:hallView,players:playersView,player:profileView,recap:recapView,more:moreView,start:startView,night:nightView,cup:cupView};
   keepFocus(()=>{ app.className=inGame?"":"solo"; app.innerHTML=(views[ui.screen]||(isT?tarneebView:likhaView))(); });
   const pad2=app.querySelector("aside.entry"); if(pad2) pad2.scrollTop=padTop;
   if(ui.screen==="recap") drawRecap();
@@ -928,7 +930,7 @@ addEventListener("popstate",()=>{
   if(location.hash!==hashNow) history.replaceState(null,"",hashNow||location.pathname);
   if(!modal.hidden) closeModal();
   else if(ui.pick){ ui={screen:"start",pick:null}; draft=null; render(); }
-  else if(ui.screen==="player"||ui.screen==="recap") goBack();
+  else if(["player","recap","night","cup"].includes(ui.screen)) goBack();
   else if(ui.screen!=="start"){ if(ui.screen==="game") atBoard=false; ui={screen:"start",pick:null}; render(); }
 });
 function goBack(){ const prev=ui.prev; ui=prev&&prev.screen?{...prev}:{screen:"start",pick:null}; render(); scrollTo(0,0); }
@@ -957,7 +959,7 @@ function closeSheet(){
   opener=null;
 }
 function closeModal(){ if(modal.dataset.kind==="whoami"){P.askedMe=true;savePrefs()} closeSheet(); render(); }
-function go(screen,extra={}){ const {prev,...now}=ui; ui={screen,pick:null,...extra,prev:prev&&["player","recap"].includes(now.screen)?{...now,prev}:now}; render(); scrollTo(0,0); }
+function go(screen,extra={}){ const {prev,...now}=ui; ui={screen,pick:null,...extra,prev:prev&&["player","recap","night","cup"].includes(now.screen)?{...now,prev}:now}; render(); scrollTo(0,0); }
 function formError(anchor,msg){
   if(!anchor) return; let e=anchor.parentElement.querySelector(".form-err");
   if(!e){ e=document.createElement("p"); e.className="form-err"; e.setAttribute("role","alert"); anchor.insertAdjacentElement("afterend",e); }
@@ -993,7 +995,7 @@ document.addEventListener("submit",async ev=>{
       const k=f.dataset.k, at=slotKeys(draft).find(x=>x!==k&&getSlot(draft,x)===pl.id);
       if(at) setSlot(draft,at,getSlot(draft,k));
       setSlot(draft,k,pl.id); ui.fair=""; pickNext();
-    } else input.value="";
+    } else { if(f.dataset.event) addedPerson(pl.id); input.value=""; }
     SFX.tap(); render();
   }catch(e){ btn.disabled=false; formError(f,e.message); }
 });
@@ -1048,6 +1050,7 @@ function gameMenuHTML(){
   const b=(a,l)=>`<button class="line" data-action="${a}"><span class="line-main"><b>${l}</b></span></button>`, tv=mode()==="tv";
   return `<div class="sheet-head"><h2>${S.game==="likha"?"Likha":"Tarneeb"} <small>${esc(tableName())}</small></h2><button class="ghost sm" data-action="close">Done</button></div>
     <div class="group">${b("new","New game")}${b("settings",S.game==="tarneeb"?"Rules and team names":"Rules")}${b("clock","Shot clock")}${gameNow().over?"":`<button class="line danger" data-action="cancel-game"><span class="line-main"><b>Cancel game</b></span></button>`}</div>
+    ${eventMenu()}
     <div class="group">${b("join","Invite with a QR code")}${b("tables","Tables")}${b("screen","Screens and TV")}</div>
     ${tv?`<div class="group">${b("hall","Hall of Shame")}${b("recap","Night recap")}${b("more","More")}</div>`:""}`;
 }
@@ -1061,7 +1064,7 @@ function clockHTML(){
 function showWin(title,sub,miles){
   openModal(`<p class="hint">Game over</p><h2>${esc(title)}</h2><p class="sub">${esc(sub)}</p>
     ${miles&&miles.length?`<div class="win-miles"><h3>Milestones</h3>${miles.map(([n,l])=>`<p><b>${esc(n)}</b> ${esc(l)}</p>`).join("")}</div>`:""}
-    <button class="go" data-action="rematch">Rematch</button>
+    <div class="stack" id="after-game">${afterGame()}</div>
     <div class="two"><button class="ghost" data-action="recap">Night recap</button><button class="ghost" data-action="close">See the board</button></div>`,"win");
   SFX.win(); confetti(220);
 }
@@ -1200,7 +1203,7 @@ function applyRemote(data,initial){
   const keepGame=S.game, prevDeal=S.dealtAt;
   S=merge(data);
   // someone dealt a new game on another screen: follow them to the board
-  if(!initial&&S.dealtAt&&S.dealtAt!==prevDeal&&ui.screen==="start"&&!ui.pick) ui={screen:"game",pick:null};
+  if(!initial&&S.dealtAt&&S.dealtAt!==prevDeal&&(ui.screen==="start"||followsDeal())&&!ui.pick) ui={screen:"game",pick:null};
   // someone cancelled the game on another screen
   if(!initial&&prevDeal&&S.dealtAt===0&&!inProgress()){ if(["edit","menu","settings","turns","cancel"].includes(modal.dataset.kind)) closeSheet(); leaveBoard(); }
   // the TV is a display: it goes straight to a game that is already going
@@ -1223,6 +1226,7 @@ async function loadArchive(){
     const list=(Array.isArray(data)?data:[]).filter(a=>!(a.id in PEND)).concat(Object.values(PEND).filter(Boolean));
     archiveReady=true; setArchive(list); sendPend();
     if(["hall","player","recap"].includes(ui.screen)) render();
+    else redrawEvents();
   }catch(e){}
 }
 function connectEvents(){
@@ -1244,13 +1248,14 @@ function connectEvents(){
     try{TABLES=JSON.parse(ev.data)||[]}catch(e){return}
     if(!modal.hidden&&modal.dataset.kind==="tables") openModal(tablesHTML(),"tables");
     // this arrives after every round, so only redraw where it shows (a redraw cuts the score animation short)
-    if((ui.screen==="start"||had!==TABLES.map(t=>t.id).join())&&!(document.activeElement&&document.activeElement.matches("input"))) render();
+    if((["start","night","cup"].includes(ui.screen)||had!==TABLES.map(t=>t.id).join())&&!(document.activeElement&&document.activeElement.matches("input"))) render();
   });
+  es.addEventListener("events",ev=>{ try{takeEvents(JSON.parse(ev.data))}catch(e){} });
   es.addEventListener("gone",()=>tableGone());
   es.addEventListener("presence",ev=>{
     try{HERE=new Set(JSON.parse(ev.data).ids||[])}catch(e){return}
     if(!modal.hidden&&modal.dataset.kind==="picker"&&ui.pickK&&!(document.activeElement&&document.activeElement.id==="new-player")) openModal(pickerHTML(ui.pickK),"picker");
-    if(ui.screen==="players") render();
+    if(ui.screen==="players"||ui.screen==="night") render();
   });
   es.addEventListener("state",ev=>{
     let live; try{live=JSON.parse(ev.data)}catch(e){return}
@@ -1345,7 +1350,7 @@ document.addEventListener("click",ev=>{
     case "cancel-game": openModal(cancelHTML(),"cancel"); break;
     case "cancel-confirm": cancelGame(); break;
     case "more": page("more"); break;
-    case "pick": ui.pick=el.dataset.g; draft=makeDraft(ui.pick); SFX.tap(); render(); scrollTo(0,0); break;
+    case "pick": ui.pick=el.dataset.g; ui.fair=""; draft=makeDraft(ui.pick); seatTonight(draft); SFX.tap(); render(); scrollTo(0,0); break;
     case "shuffle": ui.fair=""; shuffleDraft(); SFX.tap(); render(); break;
     case "rtab": P.rtab=el.dataset.v2; savePrefs(); SFX.tap(); render(); scrollTo(0,0); break;
     case "haptics": P.haptics=!P.haptics; savePrefs(); hap(30); render(); break;
@@ -1416,7 +1421,7 @@ document.addEventListener("click",ev=>{
       save(); render(); break;
     case "new": stopFx(); closeSheet(); ui={screen:"start",pick:null}; draft=null; atBoard=false; stopLocalClock(); render(); break;
     case "wipe-stats":
-      openModal(`<h2>Wipe all stats?</h2><p class="hint">Every finished game on record is deleted, on all synced screens. Current games are not touched. This can't be undone.</p>
+      openModal(`<h2>Wipe all stats?</h2><p class="hint">Every finished game on record is deleted, on all synced screens, and so are tournament results. Current games are not touched. This can't be undone.</p>
         <div class="row end"><button class="ghost" data-action="close">Keep them</button><button class="go" data-action="wipe-confirm">Wipe it</button></div>`); break;
     case "wipe-confirm": closeSheet(); archiveWipe(); break;
     case "rematch": rematch(); break;
@@ -1445,6 +1450,7 @@ document.addEventListener("click",ev=>{
     case "l-h": le.h[v]=Math.max(0,Math.min(13,le.h[v]+Number(el.dataset.d))); filled(); break;
     case "l-rest": { const left=13-sum(le.h); if(left>0) le.h[v]+=left; filled(); break; }
     case "l-commit": lCommit(); break;
+    default: eventAction(a,el);
   }
 });
 document.addEventListener("input",ev=>{
@@ -1480,7 +1486,7 @@ addEventListener("hashchange",render);
 let rz=null, laidOut=mode(); addEventListener("resize",()=>{ if(mode()!==laidOut){ laidOut=mode(); render(); } clearTimeout(rz);rz=setTimeout(()=>{if(document.getElementById("chart")) drawChart()},150)});
 
 /* ---------- Boot ---------- */
-loadPrefs(); loadLocalArchive(); loadPend(); loadRoster();
+loadPrefs(); loadLocalArchive(); loadPend(); loadRoster(); loadEvents();
 { // a scanned code says which table: /?t=<id>
   const t=new URLSearchParams(location.search).get("t");
   if(t&&/^[A-Za-z0-9_-]{2,64}$/.test(t)){ P.table=t; savePrefs(); }

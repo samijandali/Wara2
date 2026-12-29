@@ -16,6 +16,8 @@ Scoreboard for Tarneeb and Likha nights. The board goes up on the TV, and your p
 - **Bidding stats:** each person's average bid, how often they make it, and whether they bid too high or too safe (after 10 bids). Averages use only rounds where a bid was entered.
 - **Milestones:** 50 wins, first kaboot, 5 wins in a row and more, on each profile and on the win screen when someone reaches one.
 - **Fix any round:** tap a round in History to change or delete it. Scores, the winner and the stats follow.
+- **Game night:** tick who's here and the app picks the next four after every game, starting with whoever sat out and mixing up the partners. Tonight's wins are kept alongside.
+- **Tournaments:** knockout or round robin for 3 to 16 pairs (round robin up to 8), across as many tables as you like. The bracket fills itself in from the finished games.
 - **Several tables:** two groups can play at once. Each table has its own game; the stats are shared.
 - **Scan to join:** the TV shows a QR code that opens that table on a phone (the password is still needed).
 - **Seasons, streaks and head to head:** the Hall of Shame shows one month or all time. A night runs until 6 in the morning, so late games count for the night before.
@@ -63,6 +65,8 @@ server.js            Node http server: static files, JSON API, Server-Sent Event
 public/index.html    App shell
 public/app.js        The app (no framework, no build step)
 public/logic.js      Scoring rules, stats, fair teams and the night recap (pure functions)
+public/event-logic.js  Game night rotation, brackets and round robins (pure functions)
+public/event-views.js  The game night and tournament pages
 public/fonts, public/vendor   Lalezar and Baloo Bhaijaan 2 (OFL), qrcode-generator 2.0.4 (MIT)
 public/app.css       Styles
 public/sw.js         Service worker for offline use
@@ -75,6 +79,7 @@ test/                Server and scoring tests (node --test)
 - `GET /api/tables`, `POST /api/tables`, `DELETE /api/tables/:id`: the tables. Table 1 (`main`) always exists.
 - `GET /api/tables/:id/state`, `PUT /api/tables/:id/state`: the game at a table (`/api/state` is Table 1). The newest revision wins. An older save gets `409` back with the current game.
 - `GET /api/events?table=<id>&me=<player id>`: Server-Sent Events: `state` on every change at that table, `tables` when a table opens, closes or moves on a round, `gone` when it closes, `players` when the list changes, `archive` when a game finishes, `presence` for who has the app open.
+- `GET /api/events-state`, `PUT /api/events-state/night|cups`: the game night and the tournaments. A save names the revision it started from (`base`) and gets `409` with the current one if another screen was first. Sent to every screen as `events`.
 - `GET /api/archive`, `PUT /api/archive/:id`, `DELETE /api/archive/:id`, `DELETE /api/archive`: finished games.
 - `GET /api/health`: the only API route that works without signing in.
 

@@ -215,6 +215,22 @@ test("archive: add, list, delete, wipe", async () => {
   assert.equal((await (await call("/api/archive")).json()).length, 0);
 });
 
+test("game night and tournaments: saved, shared, and never overwritten by an older copy", async () => {
+  assert.equal((await fetch(srv.base + "/api/events-state")).status, 401);
+  const put = (key, base, data) => call(`/api/events-state/${key}`, { method: "PUT", body: JSON.stringify({ base, data }) });
+  assert.equal((await put("night", 0, { id: "n1" })).status, 200);
+  const late = await put("night", 0, { id: "n2" });
+  assert.equal(late.status, 409);
+  assert.deepEqual(await late.json(), { rev: 1, data: { id: "n1" } });
+  assert.equal((await put("cups", 0, { list: [] })).status, 200, "tournaments have their own revision");
+  assert.equal((await put("cups", 1, "x")).status, 400);
+  assert.equal((await put("other", 0, {})).status, 404);
+  assert.match(fs.readFileSync(path.join(srv.dataDir, "events.json"), "utf8"), /"n1"/);
+  const st = { ...game(9e12 - 1), dealtAt: Date.now(), cup: { id: "c1", m: "r1m1" } };
+  await call("/api/state", { method: "PUT", body: JSON.stringify({ state: st }) });
+  assert.deepEqual((await (await call("/api/tables")).json())[0].cup, { id: "c1", m: "r1m1" }, "other screens can see which match is on");
+});
+
 test("events: players, state and who's online reach other screens", async () => {
   const ctrl = new AbortController();
   const res = await call("/api/events?me=p_test1", { signal: ctrl.signal });
